@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes"
+    />
+    <title>Apollo & Artemis · Starry Missions</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <!-- Starfield canvas -->
+    <canvas id="starfield" aria-hidden="true"></canvas>
+
+    <!-- Navbar -->
+    <header class="navbar" id="navbar">
+      <div class="navbar-inner">
+        <a href="#" class="logo" aria-label="Apollo and Artemis home">
+          <i class="fas fa-rocket"></i>
+          <span>APOLLO <span class="amp">&</span> ARTEMIS</span>
+        </a>
+
+        <nav class="nav-links" id="navLinks" aria-label="Primary">
+          <a href="#apollo" class="active">Apollo</a>
+          <a href="#artemis">Artemis</a>
+          <a href="/astronauts.html">Astronauts</a>
+          <a href="#timeline">Timeline</a>
+          <a href="#gallery">Gallery</a>
+        </nav>
+
+        <div class="nav-right">
+          <button
+            class="icon-btn"
+            id="searchToggle"
+            aria-label="Search"
+            aria-expanded="false"
+          >
+            <i class="fas fa-search"></i>
+          </button>
+          <button
+            class="icon-btn menu-toggle"
+            id="menuToggle"
+            aria-label="Menu"
+            aria-expanded="false"
+            aria-controls="mobileNav"
+          >
+            <i class="fas fa-bars"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Search bar (drops down from navbar) -->
+      <div class="search-bar" id="searchBar">
+        <div class="search-bar-inner">
+          <i class="fas fa-search search-icon"></i>
+          <input
+            type="text"
+            id="searchInput"
+            placeholder="Search missions, astronauts, dates…"
+            autocomplete="off"
+            aria-label="Search"
+          />
+          <button
+            class="search-close"
+            id="searchClose"
+            aria-label="Close search"
+          >
+            <i class="fas fa-times"></i>
+          </button>
+        </div>
+        <div class="search-results" id="searchResults"></div>
+      </div>
+    </header>
+
+    <!-- Mobile nav overlay -->
+    <div class="mobile-nav" id="mobileNav">
+      <a href="#apollo" class="active">Apollo</a>
+      <a href="#artemis">Artemis</a>
+      <a href="#astronauts">Astronauts</a>
+      <a href="#timeline">Timeline</a>
+      <a href="#gallery">Gallery</a>
+    </div>
+
+    <!-- Hero -->
+    <section class="hero">
+      <div class="hero-content">
+        <div class="badge">
+          <i class="fas fa-star"></i> 1969 – PRESENT · LUNAR LEGACY
+        </div>
+        <h1>
+          <span class="line1">To the Moon</span>
+          <span class="line2">and Beyond</span>
+        </h1>
+        <p class="hero-text">
+          From the historic Apollo landings to the bold new era of Artemis —
+          humanity's return to the Moon is a story written in starlight.
+        </p>
+        <div class="hero-buttons">
+          <button class="btn-primary" id="exploreBtn">
+            <i class="fas fa-play"></i> Explore missions
+          </button>
+          <button class="btn-outline" id="watchBtn">
+            <i class="fas fa-arrow-right"></i> Watch launch
+          </button>
+        </div>
+
+        <div class="stats">
+          <div class="stat-item">
+            <span class="stat-number">6</span>
+            <span class="stat-label">Apollo landings</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-number">12</span>
+            <span class="stat-label">Astronauts walked</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-number">2026</span>
+            <span class="stat-label">Artemis returns</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- APOLLO MISSIONS -->
+    <section class="missions-preview" id="apollo">
+      <div class="section-header">
+        <h2><i class="fas fa-meteor"></i> Iconic Apollo missions</h2>
+        <a href="#" class="view-all"
+          >View all <i class="fas fa-chevron-right"></i
+        ></a>
+      </div>
+      <div class="cards">
+        <div class="card">
+          <div class="card-icon"><i class="fas fa-1"></i></div>
+          <h3>Apollo 11</h3>
+          <p>First crewed Moon landing — "one small step"</p>
+          <div class="card-footer">
+            <span class="date">July 20, 1969</span>
+            <i class="fas fa-arrow-right"></i>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-icon"><i class="fas fa-2"></i></div>
+          <h3>Apollo 13</h3>
+          <p>"Successful failure" — courage in crisis</p>
+          <div class="card-footer">
+            <span class="date">April 11, 1970</span>
+            <i class="fas fa-arrow-right"></i>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-icon"><i class="fas fa-3"></i></div>
+          <h3>Apollo 15</h3>
+          <p>First lunar roving vehicle & extended stay</p>
+          <div class="card-footer">
+            <span class="date">July 26, 1971</span>
+            <i class="fas fa-arrow-right"></i>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ARTEMIS MISSIONS -->
+    <section class="missions-preview artemis-section" id="artemis">
+      <div class="section-header">
+        <h2><i class="fas fa-moon"></i> Artemis — Return to the Moon</h2>
+        <a href="#" class="view-all"
+          >View all <i class="fas fa-chevron-right"></i
+        ></a>
+      </div>
+      <div class="cards">
+        <div class="card artemis-card">
+          <div class="card-icon artemis-icon"><i class="fas fa-1"></i></div>
+          <h3>Artemis I</h3>
+          <p>Uncrewed test flight around the Moon — success</p>
+          <div class="card-footer">
+            <span class="date">Nov 16 – Dec 11, 2022</span>
+            <i class="fas fa-arrow-right"></i>
+          </div>
+        </div>
+        <div class="card artemis-card">
+          <div class="card-icon artemis-icon"><i class="fas fa-2"></i></div>
+          <h3>Artemis II</h3>
+          <p>First crewed lunar flyby since Apollo 17</p>
+          <div class="card-footer">
+            <span class="date">Launching 2026</span>
+            <i class="fas fa-arrow-right"></i>
+          </div>
+        </div>
+        <div class="card artemis-card">
+          <div class="card-icon artemis-icon"><i class="fas fa-3"></i></div>
+          <h3>Artemis III</h3>
+          <p>First woman and next man on the lunar surface</p>
+          <div class="card-footer">
+            <span class="date">Targeting 2027</span>
+            <i class="fas fa-arrow-right"></i>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Astronauts anchor placeholder -->
+    <section id="astronauts" class="anchor-section"></section>
+    <!-- Timeline anchor placeholder -->
+    <section id="timeline" class="anchor-section"></section>
+    <!-- Gallery anchor placeholder -->
+    <section id="gallery" class="anchor-section"></section>
+
+    <footer class="footer">
+      <p>
+        © 2026 Apollo & Artemis Legacy · A starry tribute to human exploration
+      </p>
+      <div class="socials">
+        <i class="fab fa-twitter"></i>
+        <i class="fab fa-github"></i>
+        <i class="fab fa-youtube"></i>
+      </div>
+    </footer>
+
+    <script src="script.js"></script>
+  </body>
+</html>
