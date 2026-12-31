@@ -17,7 +17,6 @@
             getFirestore,
             collection,
             doc,
-            getDoc,
             setDoc,
             addDoc,
             deleteDoc,
@@ -26,8 +25,7 @@
             orderBy,
             onSnapshot,
             serverTimestamp,
-            getDocs,
-            limit
+            getDocs
         } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
 
         const firebaseConfig = {
@@ -46,7 +44,6 @@
         const db = getFirestore(app);
 
         const usernamesCollection = collection(db, "usernames");
-        const messagesCollection = collection(db, "messages");
         const friendRequestsCollection = collection(db, "friendRequests");
 
         const DEFAULT_PFP = "https://i.pinimg.com/originals/47/0f/a8/470fa8ecdf5bb4efbedc3e05751bfa17.jpg?nii=t";
@@ -63,6 +60,8 @@
         const dmListEl = document.getElementById('dm-list');
         const dmSearchInput = document.getElementById('dm-search');
         const addFriendBtn = document.getElementById('add-friend-btn');
+        const dmPanel = document.getElementById('dm-panel');
+        const mobileDmToggle = document.getElementById('mobile-dm-toggle');
 
         const notifBtn = document.getElementById('notif-btn');
         const notifBadge = document.getElementById('notif-badge');
@@ -103,12 +102,13 @@
         let currentDisplayName = null;
         let currentPfp = null;
 
-        let allUsersMap = new Map();      // lowercase username -> { username, email, pfp, displayName }
-        let friendsMap = new Map();       // lowercase username -> { username, email, pfp, displayName }
-        let incomingRequests = [];        // [{ id, from, fromDisplay, fromPfp, createdAt, ... }]
-        let outgoingRequests = [];        // [{ id, to, toDisplay, createdAt, ... }]
-        let notifications = [];           // [{ id, type, text, time, read, ... }]
-        let activeContact = null;         // real username
+        let allUsersMap = new Map();
+        let friendsMap = new Map();
+        let incomingRequests = [];
+        let outgoingRequests = [];
+        let notifications = [];
+        let activeContact = null;
+        let lastMessages = [];
         let messagesUnsub = null;
         let friendsUnsub = null;
         let allUsersUnsub = null;
@@ -116,7 +116,7 @@
         let outgoingUnsub = null;
 
         // ------------------------------------------------------------
-        // Error / helpers
+        // Helpers
         // ------------------------------------------------------------
         function showError(msg) {
             errorBanner.textContent = msg;
@@ -140,7 +140,6 @@
             return (username || '').toLowerCase();
         }
 
-        // Format Firestore timestamp to EST like "1:51 A.M"
         function formatEST(ts) {
             let date;
             if (!ts) return '';
@@ -187,7 +186,6 @@
             return [keyOf(u1), keyOf(u2)].sort().join('__');
         }
 
-        // Resolve my real username document by email (case-insensitive)
         async function resolveMyUsername(user) {
             const snap = await getDocs(usernamesCollection);
             let match = null;
@@ -212,7 +210,7 @@
         }
 
         // ------------------------------------------------------------
-        // Tabs from tabs.txt
+        // Tabs
         // ------------------------------------------------------------
         async function loadTabs() {
             let raw = "";
@@ -267,7 +265,7 @@
         }
 
         // ------------------------------------------------------------
-        // Listen all users + live sync
+        // Users / Friends / Requests
         // ------------------------------------------------------------
         function listenAllUsers() {
             if (allUsersUnsub) allUsersUnsub();
@@ -285,11 +283,10 @@
                     allUsersMap.set(keyOf(d.id), rec);
                 });
 
-                // Keep friends/requests in sync with latest profile info
                 syncProfileInfo();
                 renderDMList();
                 renderFriendModalList();
-                renderMessagesWithProfiles();
+                if (activeContact) renderMessages();
             }, (err) => {
                 console.error("[Chat] allUsers error:", err);
                 showError("Firestore permission error reading users.");
@@ -297,14 +294,10 @@
         }
 
         function syncProfileInfo() {
-            // Update friend profile data from allUsersMap
             friendsMap.forEach((f, k) => {
                 const latest = allUsersMap.get(k);
-                if (latest) {
-                    friendsMap.set(k, { ...f, ...latest });
-                }
+                if (latest) friendsMap.set(k, { ...f, ...latest });
             });
-            // Update request sender/recipient info
             incomingRequests = incomingRequests.map(r => {
                 const latest = allUsersMap.get(keyOf(r.from));
                 if (latest) {
@@ -312,7 +305,6 @@
                 }
                 return r;
             });
-            // Update active contact header if open
             if (activeContact) {
                 const latest = friendsMap.get(keyOf(activeContact)) || allUsersMap.get(keyOf(activeContact));
                 if (latest) {
@@ -323,10 +315,6 @@
             }
         }
 
-        // ------------------------------------------------------------
-        // Friends subcollection under users/{username}/friends/{friendKey}
-        // Stores snapshot of friend info; live profile synced above
-        // ------------------------------------------------------------
         function listenFriends() {
             if (!currentUsername) return;
             if (friendsUnsub) friendsUnsub();
@@ -352,16 +340,11 @@
             });
         }
 
-        // ------------------------------------------------------------
-        // Friend requests
-        // Collection: friendRequests/{id} = { from, to, fromDisplay, fromPfp, status, createdAt }
-        // ------------------------------------------------------------
         function listenFriendRequests() {
             if (!currentUsername) return;
             if (incomingUnsub) incomingUnsub();
             if (outgoingUnsub) outgoingUnsub();
 
-            // Incoming: to == myUsername (query by to lowercase? store "toKey" too)
             const incomingQ = query(
                 friendRequestsCollection,
                 where("toKey", "==", keyOf(currentUsername)),
@@ -375,7 +358,6 @@
                 showError("Firestore permission error reading friend requests.");
             });
 
-            // Outgoing: fromKey == myKey
             const outgoingQ = query(
                 friendRequestsCollection,
                 where("fromKey", "==", keyOf(currentUsername)),
@@ -390,7 +372,7 @@
         }
 
         function rebuildNotifications() {
-            const prev = notifications;
+            const prevInfo = notifications.filter(n => n.type === 'info');
             notifications = [];
 
             incomingRequests.forEach(r => {
@@ -420,13 +402,7 @@
                 });
             });
 
-            // Keep any transient "accepted/denied" notifications already present
-            prev.forEach(p => {
-                if (p.type === 'info' && !notifications.some(n => n.id === p.id)) {
-                    notifications.push(p);
-                }
-            });
-
+            prevInfo.forEach(p => notifications.push(p));
             renderNotifications();
         }
 
@@ -518,9 +494,6 @@
             });
         }
 
-        // ------------------------------------------------------------
-        // Send / accept / deny friend requests
-        // ------------------------------------------------------------
         async function sendFriendRequest(targetUsername) {
             clearError();
             const targetRec = allUsersMap.get(keyOf(targetUsername));
@@ -616,7 +589,7 @@
         }
 
         // ------------------------------------------------------------
-        // DM list rendering
+        // DM list
         // ------------------------------------------------------------
         function renderDMList() {
             const filter = dmSearchInput.value.trim().toLowerCase();
@@ -632,7 +605,6 @@
                 return;
             }
 
-            // Sort alphabetically by display name
             filtered.sort((a, b) =>
                 (a.displayName || a.username).localeCompare(b.displayName || b.username)
             );
@@ -668,9 +640,6 @@
             });
         }
 
-        // ------------------------------------------------------------
-        // Add Friend modal list
-        // ------------------------------------------------------------
         function renderFriendModalList() {
             const filter = friendSearchInput.value.trim().toLowerCase();
 
@@ -726,7 +695,8 @@
         }
 
         // ------------------------------------------------------------
-        // Chat / messages
+        // Chat / messages — stored at chats/{chatId}/messages
+        // (single collection subpath → no composite index needed)
         // ------------------------------------------------------------
         function selectContact(username) {
             const rec = friendsMap.get(keyOf(username));
@@ -741,103 +711,99 @@
             chatHeaderHandle.textContent = '@' + rec.username;
             renderAvatar(chatHeaderAvatar, chatHeaderFallback, rec, rec.displayName || rec.username);
 
+            // On mobile, hide the DM list when a chat is open
+            if (window.innerWidth <= 860) {
+                dmPanel.classList.add('collapsed-on-mobile');
+                setSidebar(false);
+            }
+
             renderDMList();
-            if (window.innerWidth <= 860) setSidebar(false);
 
             if (messagesUnsub) messagesUnsub();
             messagesEl.innerHTML = "";
+            lastMessages = [];
 
             const chatId = getChatId(currentUsername, rec.username);
-            const q = query(
-                messagesCollection,
-                where("chatId", "==", chatId),
-                orderBy("createdAt", "asc")
-            );
+            const msgsRef = collection(db, "chats", chatId, "messages");
+            const q = query(msgsRef, orderBy("createdAt", "asc"));
 
             messagesUnsub = onSnapshot(q, (snap) => {
                 clearError();
-                messagesEl.innerHTML = "";
-                snap.forEach(docSnap => {
-                    const msg = docSnap.data();
-                    appendMessageBubble(msg);
-                });
+                lastMessages = snap.docs.map(d => d.data());
+                renderMessages();
                 messagesEl.scrollTop = messagesEl.scrollHeight;
             }, (err) => {
                 console.error("[Chat] messages error:", err);
-                showError("Could not load messages. You may need a Firestore index for chatId + createdAt.");
+                showError("Could not load messages: " + (err.message || err.code));
             });
         }
 
-        function appendMessageBubble(msg) {
-            const isMine = keyOf(msg.from) === keyOf(currentUsername);
-
-            // Resolve sender profile live from allUsersMap
-            const senderRec = allUsersMap.get(keyOf(msg.from)) || {
-                username: msg.from,
-                displayName: msg.fromDisplay || msg.from,
-                pfp: msg.fromPfp || null
-            };
-
-            const row = document.createElement('div');
-            row.className = 'msg-row ' + (isMine ? 'mine' : 'theirs');
-
-            const avatarWrap = document.createElement('div');
-            avatarWrap.className = 'msg-avatar';
-            const img = document.createElement('img');
-            img.alt = '';
-            const fallback = document.createElement('span');
-            fallback.className = 'contact-avatar-fallback';
-            avatarWrap.appendChild(img);
-            avatarWrap.appendChild(fallback);
-            renderAvatar(img, fallback, senderRec, senderRec.displayName || senderRec.username);
-
-            const content = document.createElement('div');
-            content.className = 'msg-content';
-
-            const meta = document.createElement('div');
-            meta.className = 'msg-meta';
-            meta.innerHTML = `
-                <span class="msg-author">${escapeHtml(senderRec.displayName || senderRec.username)}</span>
-                <span class="msg-time">${formatEST(msg.createdAt)}</span>
-            `;
-
-            const bubble = document.createElement('div');
-            bubble.className = 'message-bubble ' + (isMine ? 'mine' : 'theirs');
-            bubble.innerHTML = `<div class="mb-text">${escapeHtml(msg.text || '')}</div>`;
-
-            content.appendChild(meta);
-            content.appendChild(bubble);
-
-            row.appendChild(avatarWrap);
-            row.appendChild(content);
-            messagesEl.appendChild(row);
-        }
-
-        // Re-render open chat if profiles change (pfp/display name updates)
-        let lastMessages = [];
-        function renderMessagesWithProfiles() {
-            if (!activeContact || !messagesEl) return;
-            // Re-read current rendered messages from DOM is messy; instead re-query snapshot content isn't stored.
-            // We'll rely on activeContact header update and next message/chat open for bubble refresh.
-            // To update bubbles live, store last snapshot messages:
-            if (lastMessages.length === 0) return;
+        function renderMessages() {
             messagesEl.innerHTML = "";
-            lastMessages.forEach(msg => appendMessageBubble(msg));
-            messagesEl.scrollTop = messagesEl.scrollHeight;
+            lastMessages.forEach(msg => {
+                const isMine = keyOf(msg.from) === keyOf(currentUsername);
+                const senderRec = allUsersMap.get(keyOf(msg.from)) || {
+                    username: msg.from,
+                    displayName: msg.fromDisplay || msg.from,
+                    pfp: msg.fromPfp || null
+                };
+
+                const row = document.createElement('div');
+                row.className = 'msg-row ' + (isMine ? 'mine' : 'theirs');
+
+                const avatarWrap = document.createElement('div');
+                avatarWrap.className = 'msg-avatar';
+                const img = document.createElement('img');
+                img.alt = '';
+                const fallback = document.createElement('span');
+                fallback.className = 'contact-avatar-fallback';
+                avatarWrap.appendChild(img);
+                avatarWrap.appendChild(fallback);
+                renderAvatar(img, fallback, senderRec, senderRec.displayName || senderRec.username);
+
+                const content = document.createElement('div');
+                content.className = 'msg-content';
+
+                const meta = document.createElement('div');
+                meta.className = 'msg-meta';
+                meta.innerHTML = `
+                    <span class="msg-author">${escapeHtml(senderRec.displayName || senderRec.username)}</span>
+                    <span class="msg-time">${formatEST(msg.createdAt)}</span>
+                `;
+
+                const bubble = document.createElement('div');
+                bubble.className = 'message-bubble ' + (isMine ? 'mine' : 'theirs');
+                bubble.innerHTML = `<div class="mb-text">${escapeHtml(msg.text || '')}</div>`;
+
+                content.appendChild(meta);
+                content.appendChild(bubble);
+                row.appendChild(avatarWrap);
+                row.appendChild(content);
+                messagesEl.appendChild(row);
+            });
         }
 
-        messageForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
+        // Auto-resize textarea
+        function autoResizeInput() {
+            messageInput.style.height = 'auto';
+            const maxH = 120;
+            messageInput.style.height = Math.min(messageInput.scrollHeight, maxH) + 'px';
+        }
+
+        messageInput.addEventListener('input', autoResizeInput);
+
+        async function sendCurrentMessage() {
             clearError();
             const text = messageInput.value.trim();
             if (!text || !activeContact || !currentUsername) return;
 
             const chatId = getChatId(currentUsername, activeContact);
             messageInput.value = '';
+            autoResizeInput();
 
             try {
-                await addDoc(messagesCollection, {
-                    chatId,
+                const msgsRef = collection(db, "chats", chatId, "messages");
+                await addDoc(msgsRef, {
                     from: currentUsername,
                     fromKey: keyOf(currentUsername),
                     fromDisplay: currentDisplayName || currentUsername,
@@ -851,26 +817,22 @@
                 console.error("[Chat] send error:", err);
                 showError("Could not send message: " + (err.message || err.code));
             }
+        }
+
+        messageForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            sendCurrentMessage();
         });
 
         messageInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                messageForm.requestSubmit();
+                sendCurrentMessage();
             }
         });
 
-        // Keep lastMessages for live profile updates
-        // Patch onSnapshot callback to store messages
-        function patchMessagesStore() {
-            // Wrap selectContact to capture snapshot messages
-            const origSelect = selectContact;
-            // We'll instead attach in selectContact via a different approach:
-            // Replace messagesUnsub logic by intercepting onSnapshot result through a shared array.
-        }
-
         // ------------------------------------------------------------
-        // Modals
+        // Modals / panels
         // ------------------------------------------------------------
         function openFriendModal() {
             friendBackdrop.classList.add('open');
@@ -885,7 +847,6 @@
         friendCloseBtn.addEventListener('click', closeFriendModal);
         friendBackdrop.addEventListener('click', closeFriendModal);
 
-        // Confirm modal
         let confirmAction = null;
         function askConfirm(title, message, onConfirm) {
             confirmTitle.textContent = title;
@@ -907,7 +868,6 @@
             if (fn) fn();
         });
 
-        // Notifications panel toggle
         notifBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             notifPanel.classList.toggle('open');
@@ -920,7 +880,7 @@
             }
         });
         clearNotifsBtn.addEventListener('click', () => {
-            notifications = notifications.filter(n => n.type === 'incoming');
+            notifications = notifications.filter(n => n.type !== 'info');
             renderNotifications();
         });
 
@@ -932,8 +892,15 @@
             }
         });
 
+        // Mobile DM panel toggle
+        if (mobileDmToggle) {
+            mobileDmToggle.addEventListener('click', () => {
+                dmPanel.classList.toggle('collapsed-on-mobile');
+            });
+        }
+
         // ------------------------------------------------------------
-        // Auth guard + init
+        // Auth init
         // ------------------------------------------------------------
         onAuthStateChanged(auth, async (user) => {
             if (!user) {
@@ -1015,6 +982,10 @@
             if (nowMobile !== lastIsMobile) {
                 lastIsMobile = nowMobile;
                 applyInitialSidebarState();
+                if (!nowMobile) {
+                    // On desktop always show DM panel
+                    dmPanel.classList.remove('collapsed-on-mobile');
+                }
             }
         });
     </script>
@@ -1351,27 +1322,15 @@
         .notif-body { flex: 1; min-width: 0; }
         .notif-text { font-size: 0.78rem; line-height: 1.4; color: var(--text-primary); }
         .notif-time { font-size: 0.66rem; color: var(--text-secondary); margin-top: 3px; }
-        .notif-actions {
-            display: flex; gap: 6px; width: 100%;
-            margin-top: 6px;
-        }
+        .notif-actions { display: flex; gap: 6px; width: 100%; margin-top: 6px; }
         .notif-btn {
             flex: 1; padding: 7px 10px; border-radius: 9px;
             font-size: 0.74rem; font-weight: 600; font-family: inherit;
             cursor: pointer; border: 1px solid transparent;
             transition: background 0.2s, transform 0.1s;
         }
-        .notif-btn.accept {
-            background: linear-gradient(135deg, var(--accent), var(--accent-2));
-            color: white;
-        }
-        .notif-btn.accept:hover { transform: translateY(-1px); }
-        .notif-btn.deny {
-            background: rgba(255, 92, 108, 0.12);
-            border-color: rgba(255, 92, 108, 0.3);
-            color: #ff8a95;
-        }
-        .notif-btn.deny:hover { background: rgba(255, 92, 108, 0.2); }
+        .notif-btn.accept { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: white; }
+        .notif-btn.deny { background: rgba(255, 92, 108, 0.12); border-color: rgba(255, 92, 108, 0.3); color: #ff8a95; }
 
         .pill {
             display: inline-flex; align-items: center; gap: 6px;
@@ -1434,6 +1393,7 @@
             flex-direction: column;
             padding: 16px;
             min-height: 0;
+            transition: max-height 0.3s ease, opacity 0.25s ease;
         }
         .dm-header {
             display: flex; align-items: center; justify-content: space-between;
@@ -1461,7 +1421,7 @@
         .btn.small { padding: 6px 12px; font-size: 0.74rem; min-height: 32px; }
 
         .search-wrap { margin-bottom: 12px; }
-        .search-wrap input, .message-input, #friend-search {
+        .search-wrap input, #friend-search {
             width: 100%;
             padding: 11px 14px;
             background: var(--bg-panel-2);
@@ -1473,7 +1433,7 @@
             transition: border-color 0.2s, box-shadow 0.2s;
             min-height: 44px;
         }
-        input::placeholder { color: #4a4e63; }
+        input::placeholder, textarea::placeholder { color: #4a4e63; }
         input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-glow); }
 
         .dm-list {
@@ -1555,13 +1515,8 @@
             max-width: 85%;
             animation: msgIn 0.2s ease;
         }
-        .msg-row.mine {
-            align-self: flex-end;
-            flex-direction: row-reverse;
-        }
-        .msg-row.theirs {
-            align-self: flex-start;
-        }
+        .msg-row.mine { align-self: flex-end; flex-direction: row-reverse; }
+        .msg-row.theirs { align-self: flex-start; }
         @keyframes msgIn {
             from { opacity: 0; transform: translateY(6px); }
             to { opacity: 1; transform: translateY(0); }
@@ -1573,34 +1528,24 @@
             display: flex; align-items: center; justify-content: center;
         }
         .msg-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
-        .msg-content {
-            display: flex;
-            flex-direction: column;
-            min-width: 0;
-        }
+        .msg-content { display: flex; flex-direction: column; min-width: 0; }
         .msg-row.mine .msg-content { align-items: flex-end; }
         .msg-row.theirs .msg-content { align-items: flex-start; }
 
         .msg-meta {
             display: flex; align-items: baseline; gap: 8px;
-            margin-bottom: 4px;
-            font-size: 0.7rem;
+            margin-bottom: 4px; font-size: 0.7rem;
         }
-        .msg-author {
-            font-weight: 600;
-            color: var(--text-primary);
-        }
-        .msg-time {
-            color: var(--text-secondary);
-            font-size: 0.66rem;
-        }
+        .msg-author { font-weight: 600; color: var(--text-primary); }
+        .msg-time { color: var(--text-secondary); font-size: 0.66rem; }
 
         .message-bubble {
-            padding: 9px 14px;
+            padding: 10px 14px;
             border-radius: 16px;
             font-size: 0.86rem;
-            line-height: 1.4;
+            line-height: 1.45;
             word-wrap: break-word;
+            white-space: pre-wrap;
             max-width: 100%;
         }
         .message-bubble.mine {
@@ -1616,26 +1561,63 @@
             border-bottom-left-radius: 6px;
         }
 
+        /* Improved message composer */
         .message-form {
-            display: flex; gap: 10px;
-            padding: 14px 16px;
+            display: flex;
+            align-items: flex-end;
+            gap: 10px;
+            padding: 12px 16px;
+            padding-bottom: max(12px, env(safe-area-inset-bottom));
             border-top: 1px solid var(--border-subtle);
             flex-shrink: 0;
+            background: rgba(12, 13, 19, 0.55);
         }
-        .message-form input { flex: 1; }
+        .message-input-wrap {
+            flex: 1;
+            position: relative;
+            display: flex;
+            align-items: flex-end;
+        }
+        .message-input {
+            width: 100%;
+            padding: 12px 15px;
+            background: var(--bg-panel-2);
+            border: 1.5px solid var(--border-subtle);
+            border-radius: 14px;
+            color: var(--text-primary);
+            font-size: 16px;
+            font-family: inherit;
+            line-height: 1.4;
+            outline: none;
+            resize: none;
+            overflow-y: auto;
+            min-height: 46px;
+            max-height: 120px;
+            transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+        }
+        .message-input:focus {
+            border-color: var(--accent);
+            background: rgba(30, 32, 48, 0.9);
+            box-shadow: 0 0 0 4px var(--accent-glow);
+        }
         .send-btn {
-            padding: 0 18px;
+            padding: 0 20px;
+            height: 46px;
             background: linear-gradient(135deg, var(--accent), var(--accent-2));
-            border: none; border-radius: 11px;
-            color: white; font-size: 0.84rem; font-weight: 600;
+            border: none; border-radius: 14px;
+            color: white; font-size: 0.86rem; font-weight: 600;
             cursor: pointer; font-family: inherit;
-            min-height: 44px; touch-action: manipulation;
+            touch-action: manipulation;
             transition: transform 0.15s, box-shadow 0.2s;
+            display: flex; align-items: center; gap: 6px;
+            flex-shrink: 0;
+            box-shadow: 0 6px 18px rgba(108, 140, 255, 0.25);
         }
-        .send-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(108, 140, 255, 0.3); }
-        .send-btn:active { transform: translateY(0); }
+        .send-btn:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(108, 140, 255, 0.35); }
+        .send-btn:active { transform: translateY(0) scale(0.98); }
+        .send-btn .send-icon { font-size: 0.9rem; line-height: 1; }
 
-        /* Modals (Add Friend + Confirm) */
+        /* Modals */
         .modal-backdrop {
             position: fixed; inset: 0;
             background: rgba(0, 0, 0, 0.65);
@@ -1688,11 +1670,7 @@
         }
         .modal-user-row .contact-text { flex: 1; min-width: 0; }
 
-        /* Confirm modal */
-        .confirm-panel {
-            width: min(360px, calc(100vw - 32px));
-            max-height: none;
-        }
+        .confirm-panel { width: min(360px, calc(100vw - 32px)); max-height: none; }
         .confirm-body { padding: 18px; }
         .confirm-message { font-size: 0.84rem; color: var(--text-secondary); line-height: 1.5; margin-bottom: 18px; }
         .confirm-actions { display: flex; gap: 10px; }
@@ -1717,6 +1695,9 @@
         }
         @keyframes spin { to { transform: rotate(360deg); } }
 
+        /* ============================================================
+           MOBILE: full-size chat window + collapsible DM list
+           ============================================================ */
         @media (max-width: 860px) {
             .sidebar {
                 position: fixed; left: 0; top: 0; bottom: 0;
@@ -1729,23 +1710,56 @@
             .topbar { padding: 12px 16px; }
             .pill { display: none; }
 
-            .chat-workspace { padding: 12px; gap: 10px; flex-direction: column; }
-            .dm-panel { width: 100%; max-height: 40%; flex-shrink: 0; }
-            .chat-panel { flex: 1; min-height: 0; }
-            .messages { padding: 14px 12px; }
-            .msg-row { max-width: 92%; }
+            .chat-workspace {
+                padding: 10px;
+                gap: 10px;
+                flex-direction: column;
+                position: relative;
+            }
+            .dm-panel {
+                width: 100%;
+                max-height: 34%;
+                flex-shrink: 0;
+                padding: 12px;
+                border-radius: 16px;
+            }
+            .dm-panel.collapsed-on-mobile {
+                max-height: 56px;
+                overflow: hidden;
+                flex-shrink: 0;
+            }
+            .dm-panel.collapsed-on-mobile .search-wrap,
+            .dm-panel.collapsed-on-mobile .dm-list {
+                display: none;
+            }
+            .chat-panel {
+                flex: 1;
+                min-height: 0;
+                border-radius: 16px;
+                display: flex;
+            }
+            .messages { padding: 14px 12px; gap: 12px; }
+            .msg-row { max-width: 94%; }
+            .chat-header { padding: 10px 14px; }
+            .message-form {
+                padding: 10px 12px;
+                padding-bottom: max(10px, env(safe-area-inset-bottom));
+                gap: 8px;
+            }
+            .send-btn { padding: 0 14px; font-size: 0.82rem; }
+            .message-input { min-height: 44px; padding: 11px 13px; }
         }
 
         @media (max-width: 520px) {
-            .chat-workspace { padding: 8px; gap: 8px; }
-            .dm-panel { padding: 12px; border-radius: 16px; max-height: 36%; }
-            .chat-panel { border-radius: 16px; }
-            .chat-header { padding: 10px 14px; }
-            .message-form { padding: 10px 12px; gap: 8px; }
-            .send-btn { padding: 0 14px; font-size: 0.8rem; }
+            .chat-workspace { padding: 6px; gap: 6px; }
+            .dm-panel { max-height: 30%; padding: 10px; }
+            .chat-panel { border-radius: 14px; }
             .topbar-title { font-size: 0.9rem; }
             .hamburger-btn, .notif-btn { width: 38px; height: 38px; }
             .notif-panel { right: -8px; }
+            .send-btn .send-label { display: none; }
+            .send-btn { padding: 0 15px; }
+            .send-btn .send-icon { font-size: 1rem; }
         }
 
         @media (prefers-reduced-motion: reduce) {
@@ -1826,7 +1840,7 @@
                 <div id="error-banner" class="error-banner hidden"></div>
 
                 <div class="chat-workspace">
-                    <div class="card dm-panel">
+                    <div class="card dm-panel" id="dm-panel">
                         <div class="dm-header">
                             <h2>Direct Messages</h2>
                             <button type="button" id="add-friend-btn" class="btn btn-primary small">+ Add Friend</button>
@@ -1845,6 +1859,7 @@
 
                         <div id="chat-active" class="hidden">
                             <div class="chat-header">
+                                <button type="button" id="mobile-dm-toggle" class="hamburger-btn" style="display:none; width:34px; height:34px; font-size:0.9rem;" aria-label="Toggle DMs">☰</button>
                                 <div class="contact-avatar">
                                     <img id="chat-header-avatar" alt="Profile picture">
                                     <span id="chat-header-fallback" class="contact-avatar-fallback">U</span>
@@ -1858,8 +1873,13 @@
                             <div class="messages" id="messages"></div>
 
                             <form class="message-form" id="message-form">
-                                <input type="text" id="message-input" placeholder="Type a message…" autocomplete="off">
-                                <button type="submit" class="send-btn">Send</button>
+                                <div class="message-input-wrap">
+                                    <textarea id="message-input" class="message-input" rows="1" placeholder="Type a message… (Enter to send, Shift+Enter for newline)" autocomplete="off"></textarea>
+                                </div>
+                                <button type="submit" class="send-btn">
+                                    <span class="send-label">Send</span>
+                                    <span class="send-icon">➤</span>
+                                </button>
                             </form>
                         </div>
                     </div>
@@ -1888,7 +1908,6 @@
     <div id="confirm-panel" class="modal-panel confirm-panel" role="dialog" aria-modal="true">
         <div class="modal-header">
             <h3 id="confirm-title">Confirm</h3>
-            <button type="button" id="confirm-cancel-x" class="modal-close-btn hidden" aria-label="Close">✕</button>
         </div>
         <div class="confirm-body">
             <div id="confirm-message" class="confirm-message"></div>
