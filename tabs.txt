@@ -1,8 +1,11 @@
 1. Dashboard
 dashboard.html
 
-2. Quiz
+2. Chat
+chat.html
+
+3. Quiz
 quiz.html
 
-3. Settings
+4. Settings
 settings.html
