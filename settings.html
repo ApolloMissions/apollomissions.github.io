@@ -28,12 +28,6 @@
             where,
             getDocs
         } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
-        import {
-            getStorage,
-            ref as storageRef,
-            uploadBytes,
-            getDownloadURL
-        } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-storage.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyAOu2WoDgD2xXa3xClA4nd3XfrCx9ZI-Kc",
@@ -49,7 +43,6 @@
         const analytics = getAnalytics(app);
         const auth = getAuth(app);
         const db = getFirestore(app);
-        const storage = getStorage(app);
 
         const usernamesCollection = collection(db, "usernames");
 
@@ -93,12 +86,10 @@
 
         const accountSummary = document.getElementById('account-summary');
 
-        // Set brand logo
         sidebarBrand.innerHTML = `<img src="${APOLLO_LOGO}" alt="Apollo Missions" onerror="this.style.display='none';this.parentElement.textContent='AM';">`;
 
         let currentUser = null;
         let currentUsername = null;
-        let currentPfpUrl = null;
 
         // ------------------------------------------------------------
         // Helpers
@@ -115,21 +106,9 @@
             }
         }
 
-        function showError(el, msg) { el.textContent = msg; }
-        function showSuccess(el, msg) { el.textContent = msg; }
-        function clearMessages() {
-            usernameError.textContent = '';
-            usernameSuccess.textContent = '';
-            displayNameError.textContent = '';
-            displayNameSuccess.textContent = '';
-            passwordError.textContent = '';
-            passwordSuccess.textContent = '';
-        }
-
         function applyPfp(url) {
-            currentPfpUrl = url || null;
-            if (currentPfpUrl) {
-                pfpPreview.src = currentPfpUrl;
+            if (url) {
+                pfpPreview.src = url;
                 pfpPreview.style.display = 'block';
                 pfpFallback.style.display = 'none';
                 pfpPreview.onerror = () => {
@@ -142,13 +121,11 @@
             }
         }
 
-        // Reauthenticate with current password (required for sensitive ops)
         async function reauthWithPassword(password) {
             const credential = EmailAuthProvider.credential(currentUser.email, password);
             await reauthenticateWithCredential(currentUser, credential);
         }
 
-        // Find username document for the signed-in user
         async function resolveUsername(user) {
             if (user.displayName) return { username: user.displayName, docId: user.displayName };
             const q = query(usernamesCollection, where("email", "==", user.email));
@@ -159,8 +136,43 @@
             return { username: user.email ? user.email.split('@')[0] : "User", docId: null };
         }
 
+        // Compress + resize an image file to a small JPEG data URL
+        // so it fits comfortably inside a Firestore document.
+        function compressImage(file, maxSize = 256, quality = 0.75) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onerror = () => reject(new Error("Could not read file."));
+                reader.onload = () => {
+                    const img = new Image();
+                    img.onerror = () => reject(new Error("Invalid image file."));
+                    img.onload = () => {
+                        let { width, height } = img;
+                        if (width > height) {
+                            if (width > maxSize) {
+                                height = Math.round((height * maxSize) / width);
+                                width = maxSize;
+                            }
+                        } else {
+                            if (height > maxSize) {
+                                width = Math.round((width * maxSize) / height);
+                                height = maxSize;
+                            }
+                        }
+                        const canvas = document.createElement('canvas');
+                        canvas.width = width;
+                        canvas.height = height;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, width, height);
+                        resolve(canvas.toDataURL('image/jpeg', quality));
+                    };
+                    img.src = reader.result;
+                };
+                reader.readAsDataURL(file);
+            });
+        }
+
         // ------------------------------------------------------------
-        // Load tabs from tabs.txt (same as dashboard)
+        // Load tabs from tabs.txt
         // ------------------------------------------------------------
         async function loadTabs() {
             let raw = "";
@@ -223,7 +235,7 @@
         }
 
         // ------------------------------------------------------------
-        // Auth guard + initial load
+        // Auth guard + load
         // ------------------------------------------------------------
         onAuthStateChanged(auth, async (user) => {
             if (!user) {
@@ -237,7 +249,6 @@
                 const { username, docId } = await resolveUsername(user);
                 currentUsername = username;
 
-                // Load pfp from username doc
                 let pfpUrl = null;
                 if (docId) {
                     const docSnap = await getDoc(doc(usernamesCollection, docId));
@@ -248,11 +259,10 @@
 
                 applyPfp(pfpUrl || DEFAULT_PFP);
 
-                // Prefill inputs
+                pfpFallback.textContent = username.charAt(0).toUpperCase();
                 newUsernameInput.value = username;
                 newDisplayNameInput.value = user.displayName || username;
 
-                // Account summary
                 accountSummary.innerHTML = `
                     <div class="summary-row"><span>Username</span><b>${username}</b></div>
                     <div class="summary-row"><span>Email</span><b>${user.email || '—'}</b></div>
@@ -289,7 +299,7 @@
         });
 
         // ------------------------------------------------------------
-        // PFP upload
+        // PFP upload (stored as Base64 in Firestore)
         // ------------------------------------------------------------
         pfpUploadBtn.addEventListener('click', () => pfpInput.click());
 
@@ -297,33 +307,34 @@
             const file = pfpInput.files?.[0];
             if (!file || !currentUser) return;
 
-            pfpStatus.textContent = "Uploading…";
+            pfpStatus.textContent = "Processing image…";
             pfpStatus.className = 'field-status';
 
             try {
-                const path = `pfps/${currentUser.uid}/${Date.now()}_${file.name}`;
-                const sRef = storageRef(storage, path);
-                await uploadBytes(sRef, file);
-                const url = await getDownloadURL(sRef);
+                const dataUrl = await compressImage(file, 256, 0.75);
 
-                // Save to Firestore under usernames/{username}
+                // Firestore has a 1MB document limit. Reject if somehow too large.
+                if (dataUrl.length > 900_000) {
+                    throw new Error("Image is too large even after compression.");
+                }
+
                 if (currentUsername) {
                     const docRef = doc(usernamesCollection, currentUsername);
                     const snap = await getDoc(docRef);
                     if (snap.exists()) {
-                        await setDoc(docRef, { ...snap.data(), pfp: url }, { merge: true });
+                        await setDoc(docRef, { ...snap.data(), pfp: dataUrl }, { merge: true });
                     } else {
-                        await setDoc(docRef, { email: currentUser.email, pfp: url }, { merge: true });
+                        await setDoc(docRef, { email: currentUser.email, pfp: dataUrl }, { merge: true });
                     }
                 }
 
-                applyPfp(url);
-                pfpStatus.textContent = "Profile picture updated!";
+                applyPfp(dataUrl);
+                pfpStatus.textContent = "Profile picture updated and synced!";
                 pfpStatus.className = 'field-status success';
 
             } catch (error) {
-                console.error("[PFP] Upload error:", error);
-                pfpStatus.textContent = "Upload failed. Check Storage rules.";
+                console.error("[PFP] Error:", error);
+                pfpStatus.textContent = error.message || "Failed to update picture.";
                 pfpStatus.className = 'field-status error';
             }
 
@@ -332,7 +343,7 @@
 
         pfpRemoveBtn.addEventListener('click', async () => {
             if (!currentUser || !currentUsername) return;
-            pfpStatus.textContent = "Removing…";
+            pfpStatus.textContent = "Resetting…";
             pfpStatus.className = 'field-status';
             try {
                 const docRef = doc(usernamesCollection, currentUsername);
@@ -347,17 +358,16 @@
                 pfpStatus.className = 'field-status success';
             } catch (error) {
                 console.error("[PFP] Remove error:", error);
-                pfpStatus.textContent = "Failed to remove picture.";
+                pfpStatus.textContent = "Failed to reset picture.";
                 pfpStatus.className = 'field-status error';
             }
         });
 
         // ------------------------------------------------------------
-        // Change username (requires password)
+        // Change username
         // ------------------------------------------------------------
         usernameForm.addEventListener('submit', async (e) => {
             e.preventDefault();
-            clearMessages();
             usernameError.textContent = '';
             usernameSuccess.textContent = '';
 
@@ -380,10 +390,8 @@
             setBtnLoading(usernameSubmitBtn, true, "Updating…", "Update Username");
 
             try {
-                // 1. Verify password
                 await reauthWithPassword(password);
 
-                // 2. Check new username not taken
                 const newDocRef = doc(usernamesCollection, newUsername);
                 const newSnap = await getDoc(newDocRef);
                 if (newSnap.exists()) {
@@ -392,24 +400,22 @@
                     return;
                 }
 
-                // 3. Get old doc data
                 const oldDocRef = doc(usernamesCollection, currentUsername);
                 const oldSnap = await getDoc(oldDocRef);
                 const oldData = oldSnap.exists() ? oldSnap.data() : { email: currentUser.email };
 
-                // 4. Create new doc, delete old
                 await setDoc(newDocRef, { ...oldData, email: currentUser.email });
                 if (oldSnap.exists()) await deleteDoc(oldDocRef);
 
-                // 5. Update Auth displayName to new username
                 await updateProfile(currentUser, { displayName: newUsername });
 
+                const oldName = currentUsername;
                 currentUsername = newUsername;
                 newUsernameInput.value = newUsername;
-                accountSummary.innerHTML = accountSummary.innerHTML.replace(
-                    new RegExp(`<b>${oldSnap.id}</b>`, 'g'),
-                    `<b>${newUsername}</b>`
-                );
+                pfpFallback.textContent = newUsername.charAt(0).toUpperCase();
+
+                accountSummary.innerHTML = accountSummary.innerHTML
+                    .replace(new RegExp(`<b>${oldName}</b>`, 'g'), `<b>${newUsername}</b>`);
 
                 usernameSuccess.textContent = "Username updated! Use it next time you log in.";
                 usernamePasswordInput.value = '';
@@ -427,11 +433,10 @@
         });
 
         // ------------------------------------------------------------
-        // Change display name (requires password)
+        // Change display name
         // ------------------------------------------------------------
         displayNameForm.addEventListener('submit', async (e) => {
             e.preventDefault();
-            clearMessages();
             displayNameError.textContent = '';
             displayNameSuccess.textContent = '';
 
@@ -465,11 +470,10 @@
         });
 
         // ------------------------------------------------------------
-        // Change password (requires current password)
+        // Change password
         // ------------------------------------------------------------
         passwordForm.addEventListener('submit', async (e) => {
             e.preventDefault();
-            clearMessages();
             passwordError.textContent = '';
             passwordSuccess.textContent = '';
 
@@ -504,6 +508,41 @@
                 }
             } finally {
                 setBtnLoading(passwordSubmitBtn, false, "", "Update Password");
+            }
+        });
+
+        // ------------------------------------------------------------
+        // Sidebar logic
+        // ------------------------------------------------------------
+        const sidebar = document.getElementById('sidebar');
+        const sidebarOverlay = document.getElementById('sidebar-overlay');
+        const hamburgerBtn = document.getElementById('hamburger-btn');
+        const MOBILE_BREAKPOINT = 860;
+
+        function isMobile() { return window.innerWidth <= MOBILE_BREAKPOINT; }
+        function setSidebar(open) {
+            if (open) {
+                sidebar.classList.add('open');
+                if (isMobile()) sidebarOverlay.classList.add('active');
+            } else {
+                sidebar.classList.remove('open');
+                sidebarOverlay.classList.remove('active');
+            }
+        }
+        function applyInitialSidebarState() { setSidebar(!isMobile()); }
+        applyInitialSidebarState();
+
+        hamburgerBtn.addEventListener('click', () => {
+            setSidebar(!sidebar.classList.contains('open'));
+        });
+        sidebarOverlay.addEventListener('click', () => setSidebar(false));
+
+        let lastIsMobile = isMobile();
+        window.addEventListener('resize', () => {
+            const nowMobile = isMobile();
+            if (nowMobile !== lastIsMobile) {
+                lastIsMobile = nowMobile;
+                applyInitialSidebarState();
             }
         });
     </script>
@@ -1270,42 +1309,5 @@
             </div>
         </div>
     </div>
-
-    <script>
-        // Sidebar logic
-        const sidebar = document.getElementById('sidebar');
-        const sidebarOverlay = document.getElementById('sidebar-overlay');
-        const hamburgerBtn = document.getElementById('hamburger-btn');
-        const MOBILE_BREAKPOINT = 860;
-
-        function isMobile() { return window.innerWidth <= MOBILE_BREAKPOINT; }
-        function setSidebar(open) {
-            if (open) {
-                sidebar.classList.add('open');
-                if (isMobile()) sidebarOverlay.classList.add('active');
-            } else {
-                sidebar.classList.remove('open');
-                sidebarOverlay.classList.remove('active');
-            }
-        }
-        function applyInitialSidebarState() {
-            setSidebar(!isMobile());
-        }
-        applyInitialSidebarState();
-
-        hamburgerBtn.addEventListener('click', () => {
-            setSidebar(!sidebar.classList.contains('open'));
-        });
-        sidebarOverlay.addEventListener('click', () => setSidebar(false));
-
-        let lastIsMobile = isMobile();
-        window.addEventListener('resize', () => {
-            const nowMobile = isMobile();
-            if (nowMobile !== lastIsMobile) {
-                lastIsMobile = nowMobile;
-                applyInitialSidebarState();
-            }
-        });
-    </script>
 </body>
 </html>
