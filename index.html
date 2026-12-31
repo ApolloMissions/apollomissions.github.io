@@ -1,233 +1,602 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes"
-    />
-    <title>Apollo & Artemis · Starry Missions</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&display=swap"
-      rel="stylesheet"
-    />
-    <link
-      rel="stylesheet"
-      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css"
-    />
-    <link rel="stylesheet" href="style.css" />
-  </head>
-  <body>
-    <!-- Starfield canvas -->
-    <canvas id="starfield" aria-hidden="true"></canvas>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign In · Apollo Missions</title>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js";
+        import { getAnalytics } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-analytics.js";
+        import {
+            getAuth,
+            signInWithEmailAndPassword,
+            onAuthStateChanged
+        } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
+        import {
+            getFirestore,
+            collection,
+            doc,
+            getDoc
+        } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
 
-    <!-- Navbar -->
-    <header class="navbar" id="navbar">
-      <div class="navbar-inner">
-        <a href="#" class="logo" aria-label="Apollo and Artemis home">
-          <i class="fas fa-rocket"></i>
-          <span>APOLLO <span class="amp">&</span> ARTEMIS</span>
-        </a>
+        const firebaseConfig = {
+            apiKey: "AIzaSyAOu2WoDgD2xXa3xClA4nd3XfrCx9ZI-Kc",
+            authDomain: "apollomissions-fd344.firebaseapp.com",
+            projectId: "apollomissions-fd344",
+            storageBucket: "apollomissions-fd344.firebasestorage.app",
+            messagingSenderId: "215806088407",
+            appId: "1:215806088407:web:881632d5302b43c8384c92",
+            measurementId: "G-98J6K50Z3J"
+        };
 
-        <nav class="nav-links" id="navLinks" aria-label="Primary">
-          <a href="#apollo" class="active">Apollo</a>
-          <a href="#artemis">Artemis</a>
-          <a href="/astronauts.html">Astronauts</a>
-          <a href="#timeline">Timeline</a>
-          <a href="#gallery">Gallery</a>
-        </nav>
+        const app = initializeApp(firebaseConfig);
+        const analytics = getAnalytics(app);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
 
-        <div class="nav-right">
-          <button
-            class="icon-btn"
-            id="searchToggle"
-            aria-label="Search"
-            aria-expanded="false"
-          >
-            <i class="fas fa-search"></i>
-          </button>
-          <button
-            class="icon-btn menu-toggle"
-            id="menuToggle"
-            aria-label="Menu"
-            aria-expanded="false"
-            aria-controls="mobileNav"
-          >
-            <i class="fas fa-bars"></i>
-          </button>
+        const usernamesCollection = collection(db, "usernames");
+
+        const loginForm = document.getElementById('login-form');
+        const loginUsername = document.getElementById('login-username');
+        const loginPassword = document.getElementById('login-password');
+        const loginSubmitBtn = document.getElementById('login-submit-btn');
+        const loginBtnText = document.getElementById('login-btn-text');
+        const loginBtnLoading = document.getElementById('login-btn-loading');
+        const loginError = document.getElementById('login-error');
+
+        function highlightError(input) { input.classList.add('input-error'); }
+        function clearErrorHighlight(input) { input.classList.remove('input-error'); }
+        function clearAllHighlights() {
+            clearErrorHighlight(loginUsername);
+            clearErrorHighlight(loginPassword);
+        }
+
+        function setLoading(isLoading) {
+            if (isLoading) {
+                loginSubmitBtn.disabled = true;
+                loginSubmitBtn.classList.add('loading');
+                loginBtnText.classList.add('btn-hidden');
+                loginBtnLoading.classList.remove('btn-hidden');
+            } else {
+                loginSubmitBtn.disabled = false;
+                loginSubmitBtn.classList.remove('loading');
+                loginBtnText.classList.remove('btn-hidden');
+                loginBtnLoading.classList.add('btn-hidden');
+            }
+        }
+
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                window.location.href = '/dashboard.html';
+            }
+        });
+
+        loginForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            loginError.textContent = '';
+            clearAllHighlights();
+
+            const rawUsername = loginUsername.value.trim();
+            const password = loginPassword.value;
+
+            if (!rawUsername || !password) {
+                loginError.textContent = "Please enter your username and password.";
+                if (!rawUsername) highlightError(loginUsername);
+                if (!password) highlightError(loginPassword);
+                return;
+            }
+
+            setLoading(true);
+
+            try {
+                let usernameDoc = await getDoc(doc(usernamesCollection, rawUsername));
+
+                if (!usernameDoc.exists()) {
+                    const lower = rawUsername.toLowerCase();
+                    if (lower !== rawUsername) {
+                        usernameDoc = await getDoc(doc(usernamesCollection, lower));
+                    }
+                }
+
+                if (!usernameDoc.exists()) {
+                    console.warn(`[Login] No document found in 'usernames' for ID: "${rawUsername}"`);
+                    loginError.textContent = "Invalid credentials.";
+                    highlightError(loginUsername);
+                    highlightError(loginPassword);
+                    setLoading(false);
+                    return;
+                }
+
+                const data = usernameDoc.data();
+                const email = data?.email;
+
+                if (!email) {
+                    console.warn(`[Login] Document '${usernameDoc.id}' has no 'email' field. Data:`, data);
+                    loginError.textContent = "Invalid credentials.";
+                    highlightError(loginUsername);
+                    highlightError(loginPassword);
+                    setLoading(false);
+                    return;
+                }
+
+                console.log(`[Login] Found username "${usernameDoc.id}" → email "${email}". Signing in...`);
+
+                await signInWithEmailAndPassword(auth, email, password);
+
+                // Success – keep spinner visible during redirect
+                window.location.href = '/dashboard.html';
+
+            } catch (error) {
+                console.error("[Login] Error:", error.code, error.message);
+                loginError.textContent = "Invalid credentials.";
+                highlightError(loginUsername);
+                highlightError(loginPassword);
+                setLoading(false);
+            }
+        });
+    </script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        :root {
+            --bg-deep: #06070b;
+            --bg-panel: rgba(18, 19, 26, 0.82);
+            --bg-input: #1a1c26;
+            --border-subtle: rgba(255, 255, 255, 0.08);
+            --border-focus: #6c8cff;
+            --text-primary: #f0f2f8;
+            --text-secondary: #8a8fa3;
+            --accent: #6c8cff;
+            --accent-hover: #5a7bff;
+            --accent-glow: rgba(108, 140, 255, 0.25);
+            --danger: #ff5c6c;
+            --danger-glow: rgba(255, 92, 108, 0.15);
+            --success: #4ade80;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg-deep);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 24px;
+            color: var(--text-primary);
+            -webkit-font-smoothing: antialiased;
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* ---------- DECOR: Starfield ---------- */
+        .stars, .stars-2 {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            pointer-events: none;
+            background-repeat: repeat;
+        }
+        .stars {
+            background-image:
+                radial-gradient(1px 1px at 20px 30px, rgba(255,255,255,0.6), transparent),
+                radial-gradient(1px 1px at 80px 120px, rgba(255,255,255,0.4), transparent),
+                radial-gradient(1.5px 1.5px at 160px 60px, rgba(180,200,255,0.5), transparent),
+                radial-gradient(1px 1px at 240px 200px, rgba(255,255,255,0.35), transparent),
+                radial-gradient(1px 1px at 320px 90px, rgba(255,255,255,0.5), transparent),
+                radial-gradient(1.5px 1.5px at 400px 180px, rgba(200,180,255,0.45), transparent);
+            background-size: 480px 280px;
+            opacity: 0.7;
+            animation: twinkle 6s ease-in-out infinite alternate;
+        }
+        .stars-2 {
+            background-image:
+                radial-gradient(1px 1px at 60px 160px, rgba(255,255,255,0.35), transparent),
+                radial-gradient(1px 1px at 140px 40px, rgba(255,255,255,0.5), transparent),
+                radial-gradient(1.5px 1.5px at 280px 240px, rgba(150,180,255,0.4), transparent),
+                radial-gradient(1px 1px at 360px 120px, rgba(255,255,255,0.3), transparent);
+            background-size: 440px 320px;
+            opacity: 0.5;
+            animation: twinkle 9s ease-in-out infinite alternate-reverse;
+        }
+        @keyframes twinkle {
+            0% { opacity: 0.35; }
+            100% { opacity: 0.75; }
+        }
+
+        /* ---------- DECOR: Animated orbs ---------- */
+        .orb {
+            position: fixed;
+            border-radius: 50%;
+            filter: blur(90px);
+            opacity: 0.55;
+            pointer-events: none;
+            z-index: 0;
+            animation: float 18s ease-in-out infinite alternate;
+        }
+        .orb-1 { width: 420px; height: 420px; background: radial-gradient(circle, #6c8cff, transparent 70%); top: -120px; left: -120px; animation-duration: 16s; }
+        .orb-2 { width: 380px; height: 380px; background: radial-gradient(circle, #9b6cff, transparent 70%); bottom: -100px; right: -100px; animation-duration: 20s; animation-delay: -4s; opacity: 0.4; }
+        .orb-3 { width: 260px; height: 260px; background: radial-gradient(circle, #4ade80, transparent 70%); top: 50%; left: 60%; opacity: 0.16; animation-duration: 24s; animation-delay: -8s; }
+        @keyframes float {
+            0% { transform: translate(0, 0) scale(1); }
+            50% { transform: translate(40px, -30px) scale(1.08); }
+            100% { transform: translate(-30px, 40px) scale(0.96); }
+        }
+
+        /* ---------- DECOR: Grid overlay ---------- */
+        .grid-overlay {
+            position: fixed;
+            inset: 0;
+            background-image:
+                linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+            background-size: 48px 48px;
+            mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, black, transparent 100%);
+            -webkit-mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, black, transparent 100%);
+            pointer-events: none;
+            z-index: 0;
+        }
+
+        /* ---------- DECOR: Rotating ring behind card ---------- */
+        .ring {
+            position: fixed;
+            width: 560px;
+            height: 560px;
+            border-radius: 50%;
+            border: 1px solid rgba(108, 140, 255, 0.08);
+            box-shadow:
+                0 0 60px rgba(108, 140, 255, 0.06),
+                inset 0 0 60px rgba(108, 140, 255, 0.04);
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 0;
+            pointer-events: none;
+            animation: ringSpin 40s linear infinite;
+        }
+        .ring::before {
+            content: '';
+            position: absolute;
+            top: -3px;
+            left: 50%;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--accent);
+            box-shadow: 0 0 14px var(--accent);
+            transform: translateX(-50%);
+        }
+        .ring-2 {
+            width: 720px;
+            height: 720px;
+            border-color: rgba(155, 108, 255, 0.05);
+            animation-duration: 60s;
+            animation-direction: reverse;
+        }
+        .ring-2::before { background: #9b6cff; box-shadow: 0 0 14px #9b6cff; }
+        @keyframes ringSpin {
+            to { transform: translate(-50%, -50%) rotate(360deg); }
+        }
+
+        /* ---------- DECOR: Floating particles ---------- */
+        .particle {
+            position: fixed;
+            width: 3px;
+            height: 3px;
+            border-radius: 50%;
+            background: rgba(108, 140, 255, 0.5);
+            pointer-events: none;
+            z-index: 0;
+            animation: rise linear infinite;
+        }
+        .particle:nth-child(1) { left: 12%; bottom: -10px; animation-duration: 14s; animation-delay: 0s; }
+        .particle:nth-child(2) { left: 28%; bottom: -10px; animation-duration: 18s; animation-delay: -3s; background: rgba(155, 108, 255, 0.4); }
+        .particle:nth-child(3) { left: 47%; bottom: -10px; animation-duration: 16s; animation-delay: -6s; }
+        .particle:nth-child(4) { left: 68%; bottom: -10px; animation-duration: 20s; animation-delay: -2s; background: rgba(74, 222, 128, 0.35); }
+        .particle:nth-child(5) { left: 85%; bottom: -10px; animation-duration: 15s; animation-delay: -8s; }
+        .particle:nth-child(6) { left: 55%; bottom: -10px; animation-duration: 22s; animation-delay: -12s; background: rgba(255, 255, 255, 0.25); }
+        @keyframes rise {
+            0% { transform: translateY(0) translateX(0); opacity: 0; }
+            10% { opacity: 1; }
+            90% { opacity: 1; }
+            100% { transform: translateY(-105vh) translateX(30px); opacity: 0; }
+        }
+
+        /* ---------- Card ---------- */
+        .container {
+            max-width: 400px;
+            width: 100%;
+            background: var(--bg-panel);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border-radius: 22px;
+            padding: 40px 32px 34px;
+            box-shadow:
+                0 0 0 1px var(--border-subtle),
+                0 24px 60px rgba(0, 0, 0, 0.65),
+                0 0 100px rgba(108, 140, 255, 0.08),
+                inset 0 1px 0 rgba(255, 255, 255, 0.04);
+            position: relative;
+            z-index: 2;
+            overflow: hidden;
+            animation: cardIn 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        @keyframes cardIn {
+            from { opacity: 0; transform: translateY(16px) scale(0.98); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        /* Top gradient shine */
+        .container::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; right: 0;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(108, 140, 255, 0.7), transparent);
+        }
+        /* Bottom-right corner glow */
+        .container::after {
+            content: '';
+            position: absolute;
+            bottom: -40px; right: -40px;
+            width: 140px; height: 140px;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(108, 140, 255, 0.14), transparent 70%);
+            pointer-events: none;
+        }
+
+        /* Scanning beam across the top */
+        .scan-beam {
+            position: absolute;
+            top: 0;
+            left: -100%;
+            width: 100%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, rgba(108, 140, 255, 0.8), transparent);
+            animation: scan 5s ease-in-out infinite;
+            pointer-events: none;
+            z-index: 3;
+        }
+        @keyframes scan {
+            0% { left: -100%; opacity: 0; }
+            15% { opacity: 1; }
+            85% { opacity: 1; }
+            100% { left: 100%; opacity: 0; }
+        }
+
+        /* Corner brackets */
+        .corner {
+            position: absolute;
+            width: 18px; height: 18px;
+            border-color: rgba(108, 140, 255, 0.35);
+            border-style: solid;
+            pointer-events: none;
+        }
+        .corner-tl { top: 14px; left: 14px; border-width: 1.5px 0 0 1.5px; border-top-left-radius: 6px; }
+        .corner-tr { top: 14px; right: 14px; border-width: 1.5px 1.5px 0 0; border-top-right-radius: 6px; }
+        .corner-bl { bottom: 14px; left: 14px; border-width: 0 0 1.5px 1.5px; border-bottom-left-radius: 6px; }
+        .corner-br { bottom: 14px; right: 14px; border-width: 0 1.5px 1.5px 0; border-bottom-right-radius: 6px; }
+
+        .brand {
+            text-align: center;
+            margin-bottom: 30px;
+            position: relative;
+        }
+        .brand h1 {
+            font-size: 1.55rem;
+            font-weight: 600;
+            letter-spacing: -0.02em;
+            color: var(--text-primary);
+        }
+        .brand p {
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+            margin-top: 7px;
+            font-weight: 400;
+        }
+        .divider {
+            width: 48px;
+            height: 2px;
+            margin: 18px auto 0;
+            border-radius: 2px;
+            background: linear-gradient(90deg, transparent, var(--accent), transparent);
+        }
+
+        .form-group { margin-bottom: 18px; }
+
+        label {
+            display: block;
+            font-size: 0.74rem;
+            font-weight: 600;
+            margin-bottom: 8px;
+            color: var(--text-secondary);
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+        }
+
+        input {
+            width: 100%;
+            padding: 13px 16px;
+            background: var(--bg-input);
+            border: 1.5px solid var(--border-subtle);
+            border-radius: 12px;
+            color: var(--text-primary);
+            font-size: 0.95rem;
+            font-family: inherit;
+            transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+            outline: none;
+        }
+        input::placeholder { color: #4a4e63; }
+        input:hover { border-color: rgba(255, 255, 255, 0.14); }
+        input:focus {
+            border-color: var(--border-focus);
+            background: #1e2030;
+            box-shadow: 0 0 0 4px var(--accent-glow);
+        }
+        input.input-error {
+            border-color: var(--danger);
+            background: rgba(255, 92, 108, 0.06);
+            box-shadow: 0 0 0 4px var(--danger-glow);
+        }
+        input.input-error:focus {
+            border-color: var(--danger);
+            box-shadow: 0 0 0 4px var(--danger-glow);
+        }
+
+        button {
+            width: 100%;
+            padding: 13px;
+            background: linear-gradient(135deg, var(--accent), #8a6cff);
+            border: none;
+            border-radius: 12px;
+            color: white;
+            font-size: 0.95rem;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+            transition: transform 0.15s, box-shadow 0.2s, opacity 0.2s;
+            margin-top: 10px;
+            letter-spacing: 0.01em;
+            box-shadow: 0 6px 20px rgba(108, 140, 255, 0.25);
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 46px;
+            overflow: hidden;
+        }
+        button:hover:not(:disabled) {
+            transform: translateY(-1px);
+            box-shadow: 0 8px 26px rgba(108, 140, 255, 0.35);
+        }
+        button:active:not(:disabled) { transform: translateY(0); }
+        button:disabled { cursor: not-allowed; opacity: 0.85; }
+        button.loading {
+            background: linear-gradient(135deg, #4a5a9e, #6a5a9e);
+            box-shadow: none;
+        }
+
+        /* Button content layers */
+        .btn-layer {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: opacity 0.2s ease;
+        }
+        .btn-hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        /* Spinner-only loading layer */
+        .spinner {
+            width: 18px;
+            height: 18px;
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            border-top-color: white;
+            border-radius: 50%;
+            animation: spin 0.7s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .error-message {
+            color: var(--danger);
+            font-size: 0.82rem;
+            margin-top: 12px;
+            min-height: 18px;
+            text-align: center;
+            font-weight: 500;
+        }
+
+        .footer-note {
+            text-align: center;
+            margin-top: 24px;
+            padding-top: 18px;
+            border-top: 1px solid var(--border-subtle);
+            font-size: 0.72rem;
+            color: #5a5e73;
+            letter-spacing: 0.04em;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+        }
+        .status-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--success);
+            box-shadow: 0 0 8px var(--success);
+            animation: pulse 2s ease-in-out infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.4; }
+        }
+    </style>
+</head>
+<body>
+    <!-- Background decor layers -->
+    <div class="stars"></div>
+    <div class="stars-2"></div>
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+    <div class="grid-overlay"></div>
+    <div class="ring"></div>
+    <div class="ring ring-2"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+
+    <div class="container">
+        <div class="scan-beam"></div>
+        <span class="corner corner-tl"></span>
+        <span class="corner corner-tr"></span>
+        <span class="corner corner-bl"></span>
+        <span class="corner corner-br"></span>
+
+        <div class="brand">
+            <h1>Sign In</h1>
+            <p>Enter your credentials to continue</p>
+            <div class="divider"></div>
         </div>
-      </div>
 
-      <!-- Search bar (drops down from navbar) -->
-      <div class="search-bar" id="searchBar">
-        <div class="search-bar-inner">
-          <i class="fas fa-search search-icon"></i>
-          <input
-            type="text"
-            id="searchInput"
-            placeholder="Search missions, astronauts, dates…"
-            autocomplete="off"
-            aria-label="Search"
-          />
-          <button
-            class="search-close"
-            id="searchClose"
-            aria-label="Close search"
-          >
-            <i class="fas fa-times"></i>
-          </button>
+        <form id="login-form">
+            <div class="form-group">
+                <label>Username</label>
+                <input type="text" id="login-username" placeholder="Enter your username" autocomplete="username" spellcheck="false">
+            </div>
+            <div class="form-group">
+                <label>Password</label>
+                <input type="password" id="login-password" placeholder="Enter your password" autocomplete="current-password">
+            </div>
+
+            <button type="submit" id="login-submit-btn">
+                <span id="login-btn-text" class="btn-layer">Sign In</span>
+                <span id="login-btn-loading" class="btn-layer btn-hidden">
+                    <span class="spinner"></span>
+                </span>
+            </button>
+
+            <div id="login-error" class="error-message"></div>
+        </form>
+
+        <div class="footer-note">
+            <span class="status-dot"></span>
+            Secure authentication · Apollo Missions
         </div>
-        <div class="search-results" id="searchResults"></div>
-      </div>
-    </header>
-
-    <!-- Mobile nav overlay -->
-    <div class="mobile-nav" id="mobileNav">
-      <a href="#apollo" class="active">Apollo</a>
-      <a href="#artemis">Artemis</a>
-      <a href="#astronauts">Astronauts</a>
-      <a href="#timeline">Timeline</a>
-      <a href="#gallery">Gallery</a>
     </div>
-
-    <!-- Hero -->
-    <section class="hero">
-      <div class="hero-content">
-        <div class="badge">
-          <i class="fas fa-star"></i> 1969 – PRESENT · LUNAR LEGACY
-        </div>
-        <h1>
-          <span class="line1">To the Moon</span>
-          <span class="line2">and Beyond</span>
-        </h1>
-        <p class="hero-text">
-          From the historic Apollo landings to the bold new era of Artemis —
-          humanity's return to the Moon is a story written in starlight.
-        </p>
-        <div class="hero-buttons">
-          <button class="btn-primary" id="exploreBtn">
-            <i class="fas fa-play"></i> Explore missions
-          </button>
-          <button class="btn-outline" id="watchBtn">
-            <i class="fas fa-arrow-right"></i> Watch launch
-          </button>
-        </div>
-
-        <div class="stats">
-          <div class="stat-item">
-            <span class="stat-number">6</span>
-            <span class="stat-label">Apollo landings</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-number">12</span>
-            <span class="stat-label">Astronauts walked</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-number">2026</span>
-            <span class="stat-label">Artemis returns</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- APOLLO MISSIONS -->
-    <section class="missions-preview" id="apollo">
-      <div class="section-header">
-        <h2><i class="fas fa-meteor"></i> Iconic Apollo missions</h2>
-        <a href="#" class="view-all"
-          >View all <i class="fas fa-chevron-right"></i
-        ></a>
-      </div>
-      <div class="cards">
-        <div class="card">
-          <div class="card-icon"><i class="fas fa-1"></i></div>
-          <h3>Apollo 11</h3>
-          <p>First crewed Moon landing — "one small step"</p>
-          <div class="card-footer">
-            <span class="date">July 20, 1969</span>
-            <i class="fas fa-arrow-right"></i>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-icon"><i class="fas fa-2"></i></div>
-          <h3>Apollo 13</h3>
-          <p>"Successful failure" — courage in crisis</p>
-          <div class="card-footer">
-            <span class="date">April 11, 1970</span>
-            <i class="fas fa-arrow-right"></i>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-icon"><i class="fas fa-3"></i></div>
-          <h3>Apollo 15</h3>
-          <p>First lunar roving vehicle & extended stay</p>
-          <div class="card-footer">
-            <span class="date">July 26, 1971</span>
-            <i class="fas fa-arrow-right"></i>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ARTEMIS MISSIONS -->
-    <section class="missions-preview artemis-section" id="artemis">
-      <div class="section-header">
-        <h2><i class="fas fa-moon"></i> Artemis — Return to the Moon</h2>
-        <a href="#" class="view-all"
-          >View all <i class="fas fa-chevron-right"></i
-        ></a>
-      </div>
-      <div class="cards">
-        <div class="card artemis-card">
-          <div class="card-icon artemis-icon"><i class="fas fa-1"></i></div>
-          <h3>Artemis I</h3>
-          <p>Uncrewed test flight around the Moon — success</p>
-          <div class="card-footer">
-            <span class="date">Nov 16 – Dec 11, 2022</span>
-            <i class="fas fa-arrow-right"></i>
-          </div>
-        </div>
-        <div class="card artemis-card">
-          <div class="card-icon artemis-icon"><i class="fas fa-2"></i></div>
-          <h3>Artemis II</h3>
-          <p>First crewed lunar flyby since Apollo 17</p>
-          <div class="card-footer">
-            <span class="date">Launching 2026</span>
-            <i class="fas fa-arrow-right"></i>
-          </div>
-        </div>
-        <div class="card artemis-card">
-          <div class="card-icon artemis-icon"><i class="fas fa-3"></i></div>
-          <h3>Artemis III</h3>
-          <p>First woman and next man on the lunar surface</p>
-          <div class="card-footer">
-            <span class="date">Targeting 2027</span>
-            <i class="fas fa-arrow-right"></i>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Astronauts anchor placeholder -->
-    <section id="astronauts" class="anchor-section"></section>
-    <!-- Timeline anchor placeholder -->
-    <section id="timeline" class="anchor-section"></section>
-    <!-- Gallery anchor placeholder -->
-    <section id="gallery" class="anchor-section"></section>
-
-    <footer class="footer">
-      <p>
-        © 2026 Apollo & Artemis Legacy · A starry tribute to human exploration
-      </p>
-      <div class="socials">
-        <i class="fab fa-twitter"></i>
-        <i class="fab fa-github"></i>
-        <i class="fab fa-youtube"></i>
-      </div>
-    </footer>
-
-    <script src="script.js"></script>
-  </body>
+</body>
 </html>
