@@ -3,3 +3,6 @@ dashboard.html
 
 2. Quiz
 quiz.html
+
+3. Settings
+settings.html
