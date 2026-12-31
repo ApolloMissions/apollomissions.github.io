@@ -58,6 +58,7 @@
 
         const accountSummary = document.getElementById('account-summary');
         const settingsList = document.getElementById('settings-list');
+        const listPfpThumb = document.getElementById('list-pfp-thumb');
 
         // Popup elements
         const popupBackdrop = document.getElementById('popup-backdrop');
@@ -70,9 +71,9 @@
         sidebarBrand.innerHTML = `<img src="${APOLLO_LOGO}" alt="Apollo Missions" onerror="this.style.display='none';this.parentElement.textContent='AM';">`;
 
         let currentUser = null;
-        let currentUsername = null;
-        let currentPfpUrl = DEFAULT_PFP;
-        let currentDisplayName = "";
+        let currentUsername = null;       // Real Firestore document ID (login username)
+        let currentPfpUrl = DEFAULT_PFP;  // Stored pfp or default
+        let currentDisplayName = "";      // Auth displayName
 
         // ------------------------------------------------------------
         // Helpers
@@ -94,14 +95,15 @@
             await reauthenticateWithCredential(currentUser, credential);
         }
 
-        async function resolveUsername(user) {
-            if (user.displayName) return { username: user.displayName, docId: user.displayName };
+        // ALWAYS resolve username by querying Firestore with the auth email.
+        // Never trust displayName as the username because displayName can be changed independently.
+        async function resolveUsernameFromFirestore(user) {
             const q = query(usernamesCollection, where("email", "==", user.email));
             const snap = await getDocs(q);
             if (!snap.empty) {
-                return { username: snap.docs[0].id, docId: snap.docs[0].id };
+                return { username: snap.docs[0].id, data: snap.docs[0].data() };
             }
-            return { username: user.email ? user.email.split('@')[0] : "User", docId: null };
+            return { username: null, data: null };
         }
 
         function compressImage(file, maxSize = 256, quality = 0.75) {
@@ -144,6 +146,24 @@
                 <div class="summary-row"><span>Display Name</span><b>${currentDisplayName || '—'}</b></div>
                 <div class="summary-row"><span>UID</span><b class="mono">${currentUser?.uid || '—'}</b></div>
             `;
+            updateListThumbnail();
+        }
+
+        function updateListThumbnail() {
+            if (!listPfpThumb) return;
+            listPfpThumb.innerHTML = '';
+            if (currentPfpUrl) {
+                const img = document.createElement('img');
+                img.src = currentPfpUrl;
+                img.alt = '';
+                img.onerror = () => {
+                    img.remove();
+                    listPfpThumb.textContent = (currentUsername || 'U').charAt(0).toUpperCase();
+                };
+                listPfpThumb.appendChild(img);
+            } else {
+                listPfpThumb.textContent = (currentUsername || 'U').charAt(0).toUpperCase();
+            }
         }
 
         // ------------------------------------------------------------
@@ -221,19 +241,11 @@
             currentUser = user;
 
             try {
-                const { username, docId } = await resolveUsername(user);
-                currentUsername = username;
-                currentDisplayName = user.displayName || username;
+                const { username, data } = await resolveUsernameFromFirestore(user);
+                currentUsername = username || (user.email ? user.email.split('@')[0] : "User");
+                currentDisplayName = user.displayName || currentUsername;
+                currentPfpUrl = (data && data.pfp) ? data.pfp : DEFAULT_PFP;
 
-                let pfpUrl = null;
-                if (docId) {
-                    const docSnap = await getDoc(doc(usernamesCollection, docId));
-                    if (docSnap.exists()) {
-                        pfpUrl = docSnap.data().pfp || null;
-                    }
-                }
-
-                currentPfpUrl = pfpUrl || DEFAULT_PFP;
                 updateSummaryUI();
 
                 loadingScreen.classList.add('hidden');
@@ -243,6 +255,10 @@
 
             } catch (error) {
                 console.error("[Settings] Error loading profile:", error);
+                currentUsername = user.email ? user.email.split('@')[0] : "User";
+                currentDisplayName = user.displayName || currentUsername;
+                currentPfpUrl = DEFAULT_PFP;
+                updateSummaryUI();
                 loadingScreen.classList.add('hidden');
                 settingsRoot.classList.remove('hidden');
                 loadTabs();
@@ -276,7 +292,6 @@
             popupBackdrop.classList.remove('open');
             popupPanel.classList.remove('open');
             document.body.style.overflow = '';
-            // Clear popup body after animation ends
             setTimeout(() => {
                 if (!popupPanel.classList.contains('open')) {
                     popupBody.innerHTML = '';
@@ -293,7 +308,7 @@
         });
 
         // ------------------------------------------------------------
-        // Render popup contents for each setting
+        // Popup renderers
         // ------------------------------------------------------------
         function renderPfpPopup() {
             popupTitle.textContent = "Profile Picture";
@@ -354,18 +369,17 @@
                         throw new Error("Image is too large even after compression.");
                     }
 
+                    // Always save under the resolved currentUsername document
                     if (currentUsername) {
                         const docRef = doc(usernamesCollection, currentUsername);
                         const snap = await getDoc(docRef);
-                        if (snap.exists()) {
-                            await setDoc(docRef, { ...snap.data(), pfp: dataUrl }, { merge: true });
-                        } else {
-                            await setDoc(docRef, { email: currentUser.email, pfp: dataUrl }, { merge: true });
-                        }
+                        const baseData = snap.exists() ? snap.data() : { email: currentUser.email };
+                        await setDoc(docRef, { ...baseData, email: currentUser.email, pfp: dataUrl });
                     }
 
                     currentPfpUrl = dataUrl;
                     refreshPreview(currentPfpUrl);
+                    updateListThumbnail();
                     statusEl.textContent = "Profile picture updated and synced!";
                     statusEl.className = 'field-status success';
 
@@ -392,6 +406,7 @@
                     }
                     currentPfpUrl = DEFAULT_PFP;
                     refreshPreview(currentPfpUrl);
+                    updateListThumbnail();
                     statusEl.textContent = "Reverted to default picture.";
                     statusEl.className = 'field-status success';
                 } catch (error) {
@@ -414,7 +429,7 @@
                     <div class="form-group">
                         <label>Current Password</label>
                         <input type="password" id="popup-username-password" placeholder="Enter your current password" autocomplete="current-password">
-                        <div class="password-hint">We verify your password before changing your login username.</div>
+                        <div class="password-hint">We verify your password before changing your login username. Your profile picture is preserved.</div>
                     </div>
                     <button type="submit" id="popup-username-submit" class="submit-btn">Update Username</button>
                     <div id="popup-username-error" class="error-message"></div>
@@ -463,17 +478,23 @@
                         return;
                     }
 
+                    // Fetch the LATEST document for the old username so pfp is preserved
                     const oldDocRef = doc(usernamesCollection, currentUsername);
                     const oldSnap = await getDoc(oldDocRef);
-                    const oldData = oldSnap.exists() ? oldSnap.data() : { email: currentUser.email };
+                    const oldData = oldSnap.exists() ? oldSnap.data() : { email: currentUser.email, pfp: currentPfpUrl };
 
-                    await setDoc(newDocRef, { ...oldData, email: currentUser.email });
+                    // Write full data (including pfp) to the new username doc
+                    const newData = { ...oldData, email: currentUser.email };
+                    if (currentPfpUrl && currentPfpUrl !== DEFAULT_PFP) {
+                        newData.pfp = currentPfpUrl;
+                    }
+                    await setDoc(newDocRef, newData);
+
+                    // Delete old username doc
                     if (oldSnap.exists()) await deleteDoc(oldDocRef);
 
-                    await updateProfile(currentUser, { displayName: newUsername });
-
+                    // Do NOT touch displayName here — username and displayName are independent
                     currentUsername = newUsername;
-                    currentDisplayName = newUsername;
                     updateSummaryUI();
 
                     sucEl.textContent = "Username updated! Use it next time you log in.";
@@ -504,6 +525,7 @@
                     <div class="form-group">
                         <label>Current Password</label>
                         <input type="password" id="popup-displayname-password" placeholder="Enter your current password" autocomplete="current-password">
+                        <div class="password-hint">This only changes how your name is shown — your login username stays the same.</div>
                     </div>
                     <button type="submit" id="popup-displayname-submit" class="submit-btn">Update Display Name</button>
                     <div id="popup-displayname-error" class="error-message"></div>
@@ -641,14 +663,13 @@
         }
 
         // ------------------------------------------------------------
-        // Compact settings list buttons
+        // Settings list click handler
         // ------------------------------------------------------------
         settingsList.addEventListener('click', (e) => {
             const btn = e.target.closest('.setting-item');
             if (!btn) return;
             const action = btn.dataset.action;
 
-            // Render popup content first, then open
             if (action === 'pfp') renderPfpPopup();
             else if (action === 'username') renderUsernamePopup();
             else if (action === 'displayname') renderDisplayNamePopup();
@@ -657,31 +678,6 @@
 
             openPopup();
         });
-
-        // Update small preview thumbnails inside the list when pfp changes
-        function updateListThumbnails() {
-            document.querySelectorAll('.setting-thumb').forEach(el => {
-                el.innerHTML = '';
-                if (currentPfpUrl) {
-                    const img = document.createElement('img');
-                    img.src = currentPfpUrl;
-                    img.alt = '';
-                    img.onerror = () => {
-                        img.remove();
-                        el.textContent = (currentUsername || 'U').charAt(0).toUpperCase();
-                    };
-                    el.appendChild(img);
-                } else {
-                    el.textContent = (currentUsername || 'U').charAt(0).toUpperCase();
-                }
-            });
-        }
-
-        const originalOpenPopup = openPopup;
-        openPopup = function() {
-            updateListThumbnails();
-            originalOpenPopup();
-        };
 
         // ------------------------------------------------------------
         // Sidebar logic
@@ -754,7 +750,7 @@
             position: relative;
         }
 
-        /* Background decor (fixed, doesn't scroll) */
+        /* Background decor */
         .stars, .stars-2 { position: fixed; inset: 0; z-index: 0; pointer-events: none; background-repeat: repeat; }
         .stars {
             background-image:
@@ -848,7 +844,7 @@
 
         .hidden { display: none !important; }
 
-        /* ---------- FIXED APP SHELL ---------- */
+        /* App shell */
         .app-shell {
             display: flex;
             width: 100%;
@@ -859,7 +855,7 @@
             overflow: hidden;
         }
 
-        /* ---------- Sidebar (always full height, never scrolls away) ---------- */
+        /* Sidebar */
         .sidebar {
             width: 260px;
             flex-shrink: 0;
@@ -941,7 +937,6 @@
         .logout-btn:active:not(:disabled) { transform: scale(0.98); }
         .logout-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
-        /* Overlay */
         .sidebar-overlay {
             position: fixed; inset: 0;
             background: rgba(0, 0, 0, 0.55);
@@ -951,7 +946,7 @@
         }
         .sidebar-overlay.active { opacity: 1; pointer-events: auto; }
 
-        /* ---------- Main area ---------- */
+        /* Main */
         .main {
             flex: 1;
             min-width: 0;
@@ -998,7 +993,6 @@
         }
         @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 
-        /* Only this scrolls */
         .content {
             flex: 1;
             overflow-y: auto;
@@ -1011,7 +1005,6 @@
             margin: 0 auto;
         }
 
-        /* Loading */
         #loading-screen {
             display: flex; flex-direction: column; align-items: center; justify-content: center;
             gap: 16px; min-height: 100vh; color: var(--text-secondary); font-size: 0.9rem;
@@ -1026,7 +1019,6 @@
         }
         @keyframes spin { to { transform: rotate(360deg); } }
 
-        /* Cards */
         .card {
             background: var(--bg-panel);
             backdrop-filter: blur(18px);
@@ -1060,7 +1052,6 @@
             to { opacity: 1; transform: translateY(0) scale(1); }
         }
 
-        /* Section heading */
         .section-head {
             display: flex; align-items: center; justify-content: space-between;
             margin: 22px 4px 12px;
@@ -1077,7 +1068,6 @@
         }
         .section-head .meta { font-size: 0.7rem; color: #5a5e73; letter-spacing: 0.04em; }
 
-        /* Account summary */
         .summary-card { padding: 20px 24px 14px; margin-bottom: 18px; animation: cardIn 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.02s both; }
         .summary-row {
             display: flex; align-items: center; justify-content: space-between;
@@ -1094,7 +1084,7 @@
             animation: pulse 2s ease-in-out infinite; flex-shrink: 0;
         }
 
-        /* ---------- Compact settings list ---------- */
+        /* Compact settings list */
         .settings-list-card {
             padding: 8px;
             animation: cardIn 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.06s both;
@@ -1115,105 +1105,54 @@
             transition: background 0.18s, border-color 0.18s, transform 0.12s;
             touch-action: manipulation;
         }
-        .setting-item + .setting-item {
-            margin-top: 4px;
-        }
-        .setting-item:hover {
-            background: rgba(255, 255, 255, 0.04);
-            border-color: rgba(255, 255, 255, 0.06);
-        }
-        .setting-item:active {
-            transform: scale(0.99);
-        }
+        .setting-item + .setting-item { margin-top: 4px; }
+        .setting-item:hover { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.06); }
+        .setting-item:active { transform: scale(0.99); }
         .setting-thumb {
-            width: 42px;
-            height: 42px;
-            border-radius: 12px;
+            width: 42px; height: 42px; border-radius: 12px;
             background: linear-gradient(135deg, var(--accent), var(--accent-2));
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: 700;
-            font-size: 1rem;
-            color: white;
-            overflow: hidden;
-            flex-shrink: 0;
+            display: flex; align-items: center; justify-content: center;
+            font-weight: 700; font-size: 1rem; color: white;
+            overflow: hidden; flex-shrink: 0;
         }
-        .setting-thumb img {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-            display: block;
-        }
+        .setting-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
         .setting-icon-box {
-            width: 42px;
-            height: 42px;
-            border-radius: 12px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 1rem;
-            flex-shrink: 0;
-            background: rgba(108, 140, 255, 0.12);
-            color: #93aaff;
+            width: 42px; height: 42px; border-radius: 12px;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1rem; flex-shrink: 0;
+            background: rgba(108, 140, 255, 0.12); color: #93aaff;
         }
         .setting-icon-box.purple { background: rgba(155, 108, 255, 0.14); color: #b794ff; }
         .setting-icon-box.green { background: rgba(74, 222, 128, 0.12); color: #86efac; }
         .setting-icon-box.cyan { background: rgba(74, 216, 232, 0.12); color: #7de4ef; }
-        .setting-text {
-            flex: 1;
-            min-width: 0;
-        }
-        .setting-text .st-title {
-            font-size: 0.88rem;
-            font-weight: 600;
-            color: var(--text-primary);
-        }
+        .setting-text { flex: 1; min-width: 0; }
+        .setting-text .st-title { font-size: 0.88rem; font-weight: 600; color: var(--text-primary); }
         .setting-text .st-sub {
-            font-size: 0.74rem;
-            color: var(--text-secondary);
-            margin-top: 2px;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
+            font-size: 0.74rem; color: var(--text-secondary); margin-top: 2px;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         }
         .setting-chevron {
-            color: #5a5e73;
-            font-size: 0.9rem;
-            flex-shrink: 0;
+            color: #5a5e73; font-size: 0.9rem; flex-shrink: 0;
             transition: transform 0.15s, color 0.15s;
         }
-        .setting-item:hover .setting-chevron {
-            color: var(--accent);
-            transform: translateX(2px);
-        }
+        .setting-item:hover .setting-chevron { color: var(--accent); transform: translateX(2px); }
 
-        /* ---------- Popup overlay ---------- */
+        /* Popup overlay */
         .popup-backdrop {
-            position: fixed;
-            inset: 0;
+            position: fixed; inset: 0;
             background: rgba(0, 0, 0, 0.65);
-            backdrop-filter: blur(5px);
-            -webkit-backdrop-filter: blur(5px);
-            opacity: 0;
-            pointer-events: none;
-            transition: opacity 0.28s ease;
-            z-index: 100;
+            backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
+            opacity: 0; pointer-events: none;
+            transition: opacity 0.28s ease; z-index: 100;
         }
-        .popup-backdrop.open {
-            opacity: 1;
-            pointer-events: auto;
-        }
+        .popup-backdrop.open { opacity: 1; pointer-events: auto; }
 
         .popup-panel {
-            position: fixed;
-            top: 50%;
-            left: 50%;
+            position: fixed; top: 50%; left: 50%;
             width: min(460px, calc(100vw - 32px));
             max-height: min(85dvh, 720px);
             background: rgba(20, 21, 30, 0.96);
-            backdrop-filter: blur(24px);
-            -webkit-backdrop-filter: blur(24px);
+            backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
             border-radius: 22px;
             border: 1px solid rgba(255, 255, 255, 0.1);
             box-shadow:
@@ -1221,66 +1160,38 @@
                 0 30px 80px rgba(0, 0, 0, 0.8),
                 0 0 80px rgba(108, 140, 255, 0.08);
             z-index: 101;
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
+            display: flex; flex-direction: column; overflow: hidden;
             transform: translate(-50%, -46%) scale(0.94);
-            opacity: 0;
-            pointer-events: none;
+            opacity: 0; pointer-events: none;
             transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease;
         }
         .popup-panel::before {
-            content: '';
-            position: absolute;
-            top: 0; left: 0; right: 0;
-            height: 1px;
+            content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
             background: linear-gradient(90deg, transparent, rgba(108, 140, 255, 0.7), transparent);
         }
         .popup-panel.open {
             transform: translate(-50%, -50%) scale(1);
-            opacity: 1;
-            pointer-events: auto;
+            opacity: 1; pointer-events: auto;
         }
 
         .popup-header {
-            display: flex;
-            align-items: flex-start;
-            justify-content: space-between;
-            gap: 14px;
+            display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
             padding: 22px 22px 16px;
             border-bottom: 1px solid rgba(255, 255, 255, 0.06);
             flex-shrink: 0;
         }
-        .popup-header h3 {
-            font-size: 1.1rem;
-            font-weight: 600;
-            letter-spacing: -0.01em;
-        }
-        .popup-header p {
-            font-size: 0.76rem;
-            color: var(--text-secondary);
-            margin-top: 3px;
-        }
+        .popup-header h3 { font-size: 1.1rem; font-weight: 600; letter-spacing: -0.01em; }
+        .popup-header p { font-size: 0.76rem; color: var(--text-secondary); margin-top: 3px; }
         .popup-close-btn {
-            width: 34px;
-            height: 34px;
-            border-radius: 10px;
+            width: 34px; height: 34px; border-radius: 10px;
             background: rgba(255, 255, 255, 0.06);
             border: 1px solid var(--border-subtle);
-            color: var(--text-secondary);
-            font-size: 1.1rem;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            flex-shrink: 0;
-            transition: background 0.2s, color 0.2s;
+            color: var(--text-secondary); font-size: 1.1rem; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+            flex-shrink: 0; transition: background 0.2s, color 0.2s;
             touch-action: manipulation;
         }
-        .popup-close-btn:hover {
-            background: rgba(255, 92, 108, 0.15);
-            color: #ff8a95;
-        }
+        .popup-close-btn:hover { background: rgba(255, 92, 108, 0.15); color: #ff8a95; }
 
         .popup-body {
             padding: 20px 22px 24px;
@@ -1288,12 +1199,7 @@
             -webkit-overflow-scrolling: touch;
         }
 
-        /* Popup contents */
-        .popup-pfp-row {
-            display: flex;
-            align-items: center;
-            gap: 18px;
-        }
+        .popup-pfp-row { display: flex; align-items: center; gap: 18px; }
         .pfp-preview-wrap {
             width: 82px; height: 82px; border-radius: 20px;
             background: linear-gradient(135deg, var(--accent), var(--accent-2));
@@ -1308,10 +1214,7 @@
             font-size: 1.9rem; font-weight: 700; color: white;
         }
         .pfp-info { flex: 1; min-width: 0; }
-        .pfp-info p {
-            font-size: 0.78rem; color: var(--text-secondary);
-            line-height: 1.45; margin-bottom: 12px;
-        }
+        .pfp-info p { font-size: 0.78rem; color: var(--text-secondary); line-height: 1.45; margin-bottom: 12px; }
         .pfp-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
         .btn {
@@ -1352,8 +1255,7 @@
             border: 1.5px solid var(--border-subtle);
             border-radius: 11px;
             color: var(--text-primary);
-            font-size: 16px;
-            font-family: inherit;
+            font-size: 16px; font-family: inherit;
             transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
             outline: none; min-height: 46px;
         }
@@ -1365,10 +1267,7 @@
             box-shadow: 0 0 0 4px var(--accent-glow);
         }
 
-        .password-hint {
-            font-size: 0.7rem; color: var(--text-secondary);
-            margin-top: 6px;
-        }
+        .password-hint { font-size: 0.7rem; color: var(--text-secondary); margin-top: 6px; }
 
         .submit-btn {
             width: 100%; padding: 12px;
@@ -1379,8 +1278,7 @@
             transition: transform 0.15s, box-shadow 0.2s, opacity 0.2s;
             margin-top: 6px;
             box-shadow: 0 6px 18px rgba(108, 140, 255, 0.25);
-            min-height: 46px;
-            touch-action: manipulation;
+            min-height: 46px; touch-action: manipulation;
         }
         .submit-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 8px 24px rgba(108, 140, 255, 0.35); }
         .submit-btn:disabled { opacity: 0.7; cursor: not-allowed; }
@@ -1407,14 +1305,10 @@
             gap: 6px; flex-wrap: wrap;
         }
 
-        /* ============================================================
-           RESPONSIVENESS
-           ============================================================ */
         @media (max-width: 860px) {
             .sidebar {
                 position: fixed; left: 0; top: 0; bottom: 0;
-                height: 100dvh;
-                height: 100vh;
+                height: 100dvh; height: 100vh;
                 transform: translateX(-100%);
                 box-shadow: 20px 0 60px rgba(0, 0, 0, 0.6);
             }
@@ -1465,7 +1359,6 @@
     </style>
 </head>
 <body>
-    <!-- Background decor -->
     <div class="stars"></div>
     <div class="stars-2"></div>
     <div class="orb orb-1"></div>
@@ -1481,18 +1374,15 @@
     <div class="particle"></div>
     <div class="particle"></div>
 
-    <!-- Loading -->
     <div id="loading-screen">
         <div class="spinner"></div>
         <span>Loading settings…</span>
     </div>
 
-    <!-- App shell -->
     <div id="settings-root" class="hidden">
         <div class="app-shell">
             <div id="sidebar-overlay" class="sidebar-overlay"></div>
 
-            <!-- Sidebar -->
             <aside id="sidebar" class="sidebar open">
                 <div class="sidebar-header">
                     <div class="brand-mark" id="sidebar-brand"></div>
@@ -1510,7 +1400,6 @@
                 </div>
             </aside>
 
-            <!-- Main -->
             <div class="main">
                 <header class="topbar">
                     <button id="hamburger-btn" class="hamburger-btn" aria-label="Toggle menu">☰</button>
@@ -1520,11 +1409,8 @@
                     </div>
                 </header>
 
-                <!-- Scrollable content -->
                 <main class="content">
                     <div class="content-inner">
-
-                        <!-- Account overview -->
                         <div class="section-head">
                             <h3>Account Overview</h3>
                             <span class="meta">Read-only</span>
@@ -1534,7 +1420,6 @@
                             <div id="account-summary"></div>
                         </div>
 
-                        <!-- Compact settings buttons -->
                         <div class="section-head">
                             <h3>Manage Account</h3>
                             <span class="meta">Tap to edit</span>
@@ -1598,7 +1483,6 @@
         </div>
     </div>
 
-    <!-- Popup -->
     <div id="popup-backdrop" class="popup-backdrop"></div>
     <div id="popup-panel" class="popup-panel" role="dialog" aria-modal="true">
         <div class="popup-header">
