@@ -1,0 +1,993 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#06070b">
+    <title>Dashboard · Apollo Missions</title>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js";
+        import { getAnalytics } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-analytics.js";
+        import {
+            getAuth,
+            onAuthStateChanged,
+            signOut
+        } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
+        import {
+            getFirestore,
+            collection,
+            query,
+            where,
+            getDocs
+        } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyAOu2WoDgD2xXa3xClA4nd3XfrCx9ZI-Kc",
+            authDomain: "apollomissions-fd344.firebaseapp.com",
+            projectId: "apollomissions-fd344",
+            storageBucket: "apollomissions-fd344.firebasestorage.app",
+            messagingSenderId: "215806088407",
+            appId: "1:215806088407:web:881632d5302b43c8384c92",
+            measurementId: "G-98J6K50Z3J"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const analytics = getAnalytics(app);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        const usernamesCollection = collection(db, "usernames");
+
+        const DEFAULT_PFP = "https://i.pinimg.com/originals/47/0f/a8/470fa8ecdf5bb4efbedc3e05751bfa17.jpg?nii=t";
+        const APOLLO_LOGO = "https://i.pinimg.com/originals/e7/89/5c/e7895c39034de00da9c0baf9e55470f3.png";
+
+        // DOM
+        const loadingScreen = document.getElementById('loading-screen');
+        const dashboardRoot = document.getElementById('dashboard-root');
+        const welcomeName = document.getElementById('welcome-name');
+        const userEmail = document.getElementById('user-email');
+        const userInitial = document.getElementById('user-initial');
+        const userAvatar = document.getElementById('user-avatar');
+        const logoutBtn = document.getElementById('logout-btn');
+        const statusText = document.getElementById('status-text');
+        const uidDisplay = document.getElementById('uid-display');
+        const usernameDisplay = document.getElementById('username-display');
+        const navList = document.getElementById('nav-list');
+        const sidebarBrand = document.getElementById('sidebar-brand');
+
+        // Set brand logo
+        sidebarBrand.innerHTML = `<img src="${APOLLO_LOGO}" alt="Apollo Missions" onerror="this.style.display='none';this.parentElement.textContent='AM';">`;
+
+        // Apply default PFP with fallback
+        function applyDefaultPfp() {
+            userAvatar.src = DEFAULT_PFP;
+            userAvatar.alt = "Profile picture";
+            userAvatar.onerror = () => {
+                userAvatar.style.display = 'none';
+                userInitial.style.display = 'flex';
+            };
+        }
+
+        // ------------------------------------------------------------
+        // Load tabs.txt dynamically
+        // Format:
+        // 1. Dashboard
+        // dashboard.html
+        //
+        // 2. Quiz
+        // quiz.html
+        // ------------------------------------------------------------
+        async function loadTabs() {
+            let raw = "";
+            try {
+                const res = await fetch('/tabs.txt', { cache: 'no-store' });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                raw = await res.text();
+            } catch (err) {
+                console.warn("[Tabs] Failed to fetch /tabs.txt:", err);
+                // Fallback so the app still works
+                raw = "1. Dashboard\ndashboard.html\n\n2. Quiz\nquiz.html\n\n3. Settings\nsettings.html";
+            }
+
+            // Parse blocks: a line like "1. Name" followed by a line like "file.html"
+            const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            const tabs = [];
+            for (let i = 0; i < lines.length; i++) {
+                const m = lines[i].match(/^\d+\.\s*(.+)$/);
+                if (m && lines[i + 1] && /\.html$/i.test(lines[i + 1])) {
+                    tabs.push({
+                        name: m[1].trim(),
+                        href: '/' + lines[i + 1].trim()
+                    });
+                    i++; // skip file line
+                }
+            }
+
+            if (tabs.length === 0) {
+                tabs.push(
+                    { name: "Dashboard", href: "/dashboard.html" },
+                    { name: "Quiz", href: "/quiz.html" },
+                    { name: "Settings", href: "/settings.html" }
+                );
+            }
+
+            // Render nav
+            navList.innerHTML = "";
+            tabs.forEach((tab, idx) => {
+                const li = document.createElement('li');
+                const a = document.createElement('a');
+                a.href = tab.href;
+                a.className = 'nav-link';
+                a.dataset.tab = tab.name.toLowerCase();
+
+                // Dot bullet
+                const dot = document.createElement('span');
+                dot.className = 'nav-dot';
+                a.appendChild(dot);
+
+                const label = document.createElement('span');
+                label.textContent = tab.name;
+                a.appendChild(label);
+
+                // Active by default if it's Dashboard (or first tab if no Dashboard)
+                const isDashboard = tab.name.toLowerCase() === 'dashboard';
+                if (isDashboard || (idx === 0 && !tabs.some(t => t.name.toLowerCase() === 'dashboard'))) {
+                    a.classList.add('active');
+                }
+
+                li.appendChild(a);
+                navList.appendChild(li);
+            });
+
+            // Close sidebar on mobile when clicking a tab
+            navList.querySelectorAll('.nav-link').forEach(link => {
+                link.addEventListener('click', () => {
+                    if (window.innerWidth <= 860) setSidebar(false);
+                });
+            });
+        }
+
+        // Auth guard
+        onAuthStateChanged(auth, async (user) => {
+            if (!user) {
+                window.location.href = '/index.html';
+                return;
+            }
+
+            try {
+                let username = user.displayName || null;
+
+                if (!username) {
+                    const q = query(usernamesCollection, where("email", "==", user.email));
+                    const snap = await getDocs(q);
+                    if (!snap.empty) {
+                        username = snap.docs[0].id;
+                    }
+                }
+
+                if (!username) {
+                    username = user.email ? user.email.split('@')[0] : "User";
+                }
+
+                welcomeName.textContent = username;
+                usernameDisplay.textContent = username;
+                userEmail.textContent = user.email || "—";
+                userInitial.textContent = username.charAt(0).toUpperCase();
+                uidDisplay.textContent = user.uid;
+
+                applyDefaultPfp();
+
+                loadingScreen.classList.add('hidden');
+                dashboardRoot.classList.remove('hidden');
+
+                // Load tabs after auth
+                loadTabs();
+
+            } catch (error) {
+                console.error("[Dashboard] Error loading profile:", error);
+                welcomeName.textContent = user.email ? user.email.split('@')[0] : "User";
+                usernameDisplay.textContent = welcomeName.textContent;
+                userEmail.textContent = user.email || "—";
+                userInitial.textContent = (user.email || "U").charAt(0).toUpperCase();
+                uidDisplay.textContent = user.uid;
+                applyDefaultPfp();
+                loadingScreen.classList.add('hidden');
+                dashboardRoot.classList.remove('hidden');
+                loadTabs();
+            }
+        });
+
+        // Logout
+        logoutBtn.addEventListener('click', async () => {
+            logoutBtn.disabled = true;
+            logoutBtn.textContent = "Signing out…";
+            try {
+                await signOut(auth);
+                window.location.href = '/index.html';
+            } catch (error) {
+                console.error("Logout error:", error);
+                logoutBtn.disabled = false;
+                logoutBtn.textContent = "Sign Out";
+                statusText.textContent = "Failed to sign out. Try again.";
+            }
+        });
+    </script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        :root {
+            --bg-deep: #06070b;
+            --bg-panel: rgba(18, 19, 26, 0.86);
+            --bg-panel-2: rgba(24, 26, 36, 0.72);
+            --border-subtle: rgba(255, 255, 255, 0.08);
+            --border-hover: rgba(108, 140, 255, 0.28);
+            --text-primary: #f0f2f8;
+            --text-secondary: #8a8fa3;
+            --accent: #6c8cff;
+            --accent-2: #9b6cff;
+            --accent-glow: rgba(108, 140, 255, 0.25);
+            --danger: #ff5c6c;
+            --success: #4ade80;
+        }
+
+        html, body {
+            width: 100%;
+            min-height: 100%;
+            overflow-x: hidden;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg-deep);
+            min-height: 100dvh;
+            min-height: 100vh;
+            color: var(--text-primary);
+            -webkit-font-smoothing: antialiased;
+            position: relative;
+        }
+
+        /* ---------- Background decor ---------- */
+        .stars, .stars-2 {
+            position: fixed; inset: 0; z-index: 0; pointer-events: none; background-repeat: repeat;
+        }
+        .stars {
+            background-image:
+                radial-gradient(1px 1px at 20px 30px, rgba(255,255,255,0.6), transparent),
+                radial-gradient(1px 1px at 80px 120px, rgba(255,255,255,0.4), transparent),
+                radial-gradient(1.5px 1.5px at 160px 60px, rgba(180,200,255,0.5), transparent),
+                radial-gradient(1px 1px at 240px 200px, rgba(255,255,255,0.35), transparent),
+                radial-gradient(1px 1px at 320px 90px, rgba(255,255,255,0.5), transparent),
+                radial-gradient(1.5px 1.5px at 400px 180px, rgba(200,180,255,0.45), transparent);
+            background-size: 480px 280px;
+            opacity: 0.7;
+            animation: twinkle 6s ease-in-out infinite alternate;
+        }
+        .stars-2 {
+            background-image:
+                radial-gradient(1px 1px at 60px 160px, rgba(255,255,255,0.35), transparent),
+                radial-gradient(1px 1px at 140px 40px, rgba(255,255,255,0.5), transparent),
+                radial-gradient(1.5px 1.5px at 280px 240px, rgba(150,180,255,0.4), transparent),
+                radial-gradient(1px 1px at 360px 120px, rgba(255,255,255,0.3), transparent);
+            background-size: 440px 320px;
+            opacity: 0.5;
+            animation: twinkle 9s ease-in-out infinite alternate-reverse;
+        }
+        @keyframes twinkle { 0% { opacity: 0.35; } 100% { opacity: 0.75; } }
+
+        .orb {
+            position: fixed; border-radius: 50%; filter: blur(90px); opacity: 0.55;
+            pointer-events: none; z-index: 0;
+            animation: float 18s ease-in-out infinite alternate;
+        }
+        .orb-1 { width: 420px; height: 420px; background: radial-gradient(circle, #6c8cff, transparent 70%); top: -120px; left: -120px; animation-duration: 16s; }
+        .orb-2 { width: 380px; height: 380px; background: radial-gradient(circle, #9b6cff, transparent 70%); bottom: -100px; right: -100px; animation-duration: 20s; animation-delay: -4s; opacity: 0.4; }
+        .orb-3 { width: 260px; height: 260px; background: radial-gradient(circle, #4ade80, transparent 70%); top: 50%; left: 60%; opacity: 0.16; animation-duration: 24s; animation-delay: -8s; }
+        @keyframes float {
+            0% { transform: translate(0, 0) scale(1); }
+            50% { transform: translate(40px, -30px) scale(1.08); }
+            100% { transform: translate(-30px, 40px) scale(0.96); }
+        }
+
+        .grid-overlay {
+            position: fixed; inset: 0;
+            background-image:
+                linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+            background-size: 48px 48px;
+            mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, black, transparent 100%);
+            -webkit-mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, black, transparent 100%);
+            pointer-events: none; z-index: 0;
+        }
+
+        .ring {
+            position: fixed;
+            width: min(560px, 150vmin); height: min(560px, 150vmin);
+            border-radius: 50%;
+            border: 1px solid rgba(108, 140, 255, 0.08);
+            box-shadow: 0 0 60px rgba(108, 140, 255, 0.06), inset 0 0 60px rgba(108, 140, 255, 0.04);
+            top: 50%; left: 50%; transform: translate(-50%, -50%);
+            z-index: 0; pointer-events: none;
+            animation: ringSpin 40s linear infinite;
+        }
+        .ring::before {
+            content: ''; position: absolute; top: -3px; left: 50%;
+            width: 6px; height: 6px; border-radius: 50%;
+            background: var(--accent); box-shadow: 0 0 14px var(--accent);
+            transform: translateX(-50%);
+        }
+        .ring-2 {
+            width: min(720px, 190vmin); height: min(720px, 190vmin);
+            border-color: rgba(155, 108, 255, 0.05);
+            animation-duration: 60s; animation-direction: reverse;
+        }
+        .ring-2::before { background: var(--accent-2); box-shadow: 0 0 14px var(--accent-2); }
+        @keyframes ringSpin { to { transform: translate(-50%, -50%) rotate(360deg); } }
+
+        .particle {
+            position: fixed; width: 3px; height: 3px; border-radius: 50%;
+            background: rgba(108, 140, 255, 0.5);
+            pointer-events: none; z-index: 0;
+            animation: rise linear infinite;
+        }
+        .particle:nth-child(1) { left: 12%; bottom: -10px; animation-duration: 14s; animation-delay: 0s; }
+        .particle:nth-child(2) { left: 28%; bottom: -10px; animation-duration: 18s; animation-delay: -3s; background: rgba(155, 108, 255, 0.4); }
+        .particle:nth-child(3) { left: 47%; bottom: -10px; animation-duration: 16s; animation-delay: -6s; }
+        .particle:nth-child(4) { left: 68%; bottom: -10px; animation-duration: 20s; animation-delay: -2s; background: rgba(74, 222, 128, 0.35); }
+        .particle:nth-child(5) { left: 85%; bottom: -10px; animation-duration: 15s; animation-delay: -8s; }
+        .particle:nth-child(6) { left: 55%; bottom: -10px; animation-duration: 22s; animation-delay: -12s; background: rgba(255, 255, 255, 0.25); }
+        @keyframes rise {
+            0% { transform: translateY(0) translateX(0); opacity: 0; }
+            10% { opacity: 1; }
+            90% { opacity: 1; }
+            100% { transform: translateY(-105vh) translateX(30px); opacity: 0; }
+        }
+
+        .hidden { display: none !important; }
+
+        /* ---------- App shell ---------- */
+        .app-shell {
+            display: flex;
+            width: 100%;
+            min-height: 100dvh;
+            min-height: 100vh;
+            position: relative;
+            z-index: 2;
+        }
+
+        /* ---------- Sidebar ---------- */
+        .sidebar {
+            width: 260px;
+            flex-shrink: 0;
+            background: var(--bg-panel);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border-right: 1px solid var(--border-subtle);
+            padding: 24px 16px;
+            display: flex;
+            flex-direction: column;
+            position: sticky;
+            top: 0;
+            height: 100dvh;
+            height: 100vh;
+            overflow-y: auto;
+            transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+            z-index: 40;
+        }
+
+        .sidebar.open { transform: translateX(0); }
+
+        .sidebar-header {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 0 8px 20px;
+            border-bottom: 1px solid var(--border-subtle);
+            margin-bottom: 16px;
+        }
+        .brand-mark {
+            width: 40px; height: 40px; border-radius: 10px;
+            background: rgba(255,255,255,0.06);
+            display: flex; align-items: center; justify-content: center;
+            font-weight: 700; font-size: 0.85rem; color: white;
+            box-shadow: 0 6px 16px rgba(108, 140, 255, 0.25);
+            flex-shrink: 0;
+            overflow: hidden;
+        }
+        .brand-mark img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        .sidebar-header h1 {
+            font-size: 0.95rem; font-weight: 600; letter-spacing: -0.01em;
+        }
+        .sidebar-header p {
+            font-size: 0.66rem; color: var(--text-secondary); margin-top: 1px;
+        }
+
+        .nav-label {
+            font-size: 0.62rem; font-weight: 600; letter-spacing: 0.1em;
+            text-transform: uppercase; color: #5a5e73;
+            padding: 8px 10px 6px;
+        }
+
+        .nav-list {
+            list-style: none;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .nav-link {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 11px 12px;
+            border-radius: 11px;
+            color: var(--text-secondary);
+            font-size: 0.85rem;
+            font-weight: 500;
+            text-decoration: none;
+            transition: background 0.18s, color 0.18s, border-color 0.18s;
+            border: 1px solid transparent;
+            position: relative;
+        }
+        .nav-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #4a4e63;
+            flex-shrink: 0;
+            transition: background 0.2s, box-shadow 0.2s;
+        }
+        .nav-link:hover {
+            background: rgba(255, 255, 255, 0.05);
+            color: var(--text-primary);
+        }
+        .nav-link:hover .nav-dot {
+            background: #8a8fa3;
+        }
+        .nav-link.active {
+            background: linear-gradient(135deg, rgba(108, 140, 255, 0.16), rgba(155, 108, 255, 0.1));
+            color: #c7d2ff;
+            border-color: rgba(108, 140, 255, 0.3);
+            box-shadow: 0 4px 14px rgba(108, 140, 255, 0.12);
+        }
+        .nav-link.active .nav-dot {
+            background: var(--accent);
+            box-shadow: 0 0 10px var(--accent), 0 0 4px var(--accent);
+        }
+
+        .sidebar-footer {
+            margin-top: auto;
+            padding-top: 16px;
+            border-top: 1px solid var(--border-subtle);
+        }
+        .logout-btn {
+            width: 100%;
+            padding: 11px 14px;
+            background: rgba(255, 92, 108, 0.1);
+            border: 1px solid rgba(255, 92, 108, 0.25);
+            border-radius: 11px;
+            color: #ff8a95;
+            font-size: 0.82rem; font-weight: 600; font-family: inherit;
+            cursor: pointer;
+            transition: background 0.2s, border-color 0.2s, transform 0.1s;
+            touch-action: manipulation;
+        }
+        .logout-btn:hover:not(:disabled) {
+            background: rgba(255, 92, 108, 0.18);
+            border-color: rgba(255, 92, 108, 0.45);
+        }
+        .logout-btn:active:not(:disabled) { transform: scale(0.98); }
+        .logout-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+        /* ---------- Overlay (mobile) ---------- */
+        .sidebar-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.55);
+            backdrop-filter: blur(3px);
+            -webkit-backdrop-filter: blur(3px);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.28s ease;
+            z-index: 35;
+        }
+        .sidebar-overlay.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        /* ---------- Main content ---------- */
+        .main {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 18px 28px;
+            border-bottom: 1px solid var(--border-subtle);
+            background: rgba(10, 11, 16, 0.6);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            position: sticky;
+            top: 0;
+            z-index: 20;
+        }
+        .hamburger-btn {
+            width: 40px; height: 40px;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border-subtle);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            color: var(--text-primary);
+            font-size: 1.1rem;
+            transition: background 0.2s, border-color 0.2s;
+            touch-action: manipulation;
+            flex-shrink: 0;
+        }
+        .hamburger-btn:hover { background: rgba(255, 255, 255, 0.09); }
+
+        .topbar-title {
+            font-size: 1rem;
+            font-weight: 600;
+            letter-spacing: -0.01em;
+        }
+        .topbar-right {
+            display: flex; align-items: center; gap: 10px;
+        }
+        .pill {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 7px 12px;
+            background: rgba(74, 222, 128, 0.08);
+            border: 1px solid rgba(74, 222, 128, 0.22);
+            border-radius: 999px;
+            font-size: 0.72rem; font-weight: 600; color: #86efac;
+            letter-spacing: 0.02em;
+        }
+        .pill .dot {
+            width: 6px; height: 6px; border-radius: 50%;
+            background: var(--success); box-shadow: 0 0 8px var(--success);
+            animation: pulse 2s ease-in-out infinite;
+        }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+        .content {
+            padding: 28px;
+            max-width: 860px;
+            width: 100%;
+            margin: 0 auto;
+        }
+
+        /* ---------- Loading ---------- */
+        #loading-screen {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            gap: 16px; min-height: 100vh; color: var(--text-secondary); font-size: 0.9rem;
+            position: relative; z-index: 2;
+        }
+        #loading-screen .spinner {
+            width: 26px; height: 26px;
+            border: 2px solid rgba(108, 140, 255, 0.2);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* ---------- Cards ---------- */
+        .card {
+            background: var(--bg-panel);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border-radius: 20px;
+            box-shadow:
+                0 0 0 1px var(--border-subtle),
+                0 20px 50px rgba(0, 0, 0, 0.55),
+                inset 0 1px 0 rgba(255, 255, 255, 0.04);
+            position: relative;
+            overflow: hidden;
+        }
+        .card::before {
+            content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(108, 140, 255, 0.55), transparent);
+        }
+        .scan-beam {
+            position: absolute; top: 0; left: -100%; width: 100%; height: 2px;
+            background: linear-gradient(90deg, transparent, rgba(108, 140, 255, 0.75), transparent);
+            animation: scan 5s ease-in-out infinite;
+            pointer-events: none; z-index: 3;
+        }
+        @keyframes scan {
+            0% { left: -100%; opacity: 0; }
+            15% { opacity: 1; }
+            85% { opacity: 1; }
+            100% { left: 100%; opacity: 0; }
+        }
+        .corner {
+            position: absolute; width: 16px; height: 16px;
+            border-color: rgba(108, 140, 255, 0.32);
+            border-style: solid; pointer-events: none;
+        }
+        .corner-tl { top: 12px; left: 12px; border-width: 1.5px 0 0 1.5px; border-top-left-radius: 5px; }
+        .corner-tr { top: 12px; right: 12px; border-width: 1.5px 1.5px 0 0; border-top-right-radius: 5px; }
+        .corner-bl { bottom: 12px; left: 12px; border-width: 0 0 1.5px 1.5px; border-bottom-left-radius: 5px; }
+        .corner-br { bottom: 12px; right: 12px; border-width: 0 1.5px 1.5px 0; border-bottom-right-radius: 5px; }
+
+        @keyframes cardIn {
+            from { opacity: 0; transform: translateY(16px) scale(0.98); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        /* ---------- Hero / Account Card ---------- */
+        .hero {
+            padding: 32px 30px 28px;
+            margin-bottom: 18px;
+            animation: cardIn 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.05s both;
+        }
+        .hero::after {
+            content: ''; position: absolute; bottom: -60px; right: -60px;
+            width: 200px; height: 200px; border-radius: 50%;
+            background: radial-gradient(circle, rgba(108, 140, 255, 0.14), transparent 70%);
+            pointer-events: none;
+        }
+        .hero-top {
+            display: flex; align-items: center; gap: 18px;
+            margin-bottom: 26px; position: relative; z-index: 1;
+        }
+        .avatar {
+            width: 68px; height: 68px; border-radius: 18px;
+            background: linear-gradient(135deg, var(--accent), var(--accent-2));
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.7rem; font-weight: 700; color: white;
+            box-shadow: 0 10px 28px rgba(108, 140, 255, 0.35);
+            flex-shrink: 0;
+            position: relative;
+            overflow: hidden;
+        }
+        .avatar img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+        .avatar #user-initial {
+            display: none;
+        }
+        .avatar::after {
+            content: ''; position: absolute; inset: -3px;
+            border-radius: 21px;
+            border: 1px solid rgba(108, 140, 255, 0.35);
+            pointer-events: none;
+        }
+        .hero-greeting .eyebrow {
+            font-size: 0.68rem; font-weight: 600; letter-spacing: 0.08em;
+            text-transform: uppercase; color: var(--accent);
+            margin-bottom: 4px;
+        }
+        .hero-greeting h2 {
+            font-size: 1.6rem; font-weight: 600; letter-spacing: -0.02em;
+            color: var(--text-primary); word-break: break-word;
+            line-height: 1.2;
+        }
+        .hero-greeting p {
+            font-size: 0.82rem; color: var(--text-secondary); margin-top: 5px;
+        }
+
+        .divider {
+            height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.1), transparent);
+            margin: 22px 0;
+            position: relative;
+            z-index: 1;
+        }
+
+        .info-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 12px;
+            position: relative;
+            z-index: 1;
+        }
+        .info-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            padding: 14px 16px;
+            background: var(--bg-panel-2);
+            border: 1px solid var(--border-subtle);
+            border-radius: 13px;
+            transition: border-color 0.2s, background 0.2s;
+        }
+        .info-row:hover {
+            border-color: var(--border-hover);
+            background: rgba(30, 32, 48, 0.85);
+        }
+        .info-row .label {
+            color: var(--text-secondary);
+            font-weight: 500;
+            font-size: 0.78rem;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+        .info-row .value {
+            color: var(--text-primary);
+            font-weight: 600;
+            text-align: right;
+            word-break: break-all;
+            font-size: 0.86rem;
+        }
+        .info-row .value.mono {
+            font-family: 'SF Mono', 'Fira Code', monospace;
+            font-size: 0.76rem;
+            letter-spacing: -0.01em;
+        }
+
+        .status-dot {
+            width: 7px; height: 7px; border-radius: 50%;
+            background: var(--success); box-shadow: 0 0 8px var(--success);
+            animation: pulse 2s ease-in-out infinite; flex-shrink: 0;
+        }
+
+        .footer-note {
+            text-align: center;
+            margin-top: 26px;
+            padding-bottom: 8px;
+            font-size: 0.7rem;
+            color: #5a5e73;
+            letter-spacing: 0.04em;
+            display: flex; align-items: center; justify-content: center;
+            gap: 6px; flex-wrap: wrap;
+        }
+
+        /* ============================================================
+           RESPONSIVENESS
+           ============================================================ */
+        @media (max-width: 860px) {
+            .sidebar {
+                position: fixed;
+                left: 0;
+                top: 0;
+                bottom: 0;
+                transform: translateX(-100%);
+                box-shadow: 20px 0 60px rgba(0, 0, 0, 0.6);
+            }
+            .sidebar.open { transform: translateX(0); }
+            .hamburger-btn { display: flex; }
+            .topbar { padding: 14px 18px; }
+            .content { padding: 20px 16px; }
+            .pill { display: none; }
+        }
+
+        @media (max-width: 520px) {
+            .content { padding: 16px 14px; }
+            .hero { padding: 24px 18px 20px; border-radius: 18px; }
+            .hero-top { gap: 13px; margin-bottom: 20px; }
+            .avatar { width: 54px; height: 54px; border-radius: 15px; font-size: 1.35rem; }
+            .avatar::after { inset: -2px; border-radius: 17px; }
+            .hero-greeting h2 { font-size: 1.25rem; }
+            .hero-greeting p { font-size: 0.76rem; }
+            .info-row { padding: 12px 13px; gap: 10px; }
+            .info-row .value { font-size: 0.8rem; }
+            .info-row .value.mono { font-size: 0.7rem; }
+            .topbar-title { font-size: 0.9rem; }
+            .hamburger-btn { width: 38px; height: 38px; }
+
+            .corner { width: 12px; height: 12px; }
+            .corner-tl { top: 9px; left: 9px; }
+            .corner-tr { top: 9px; right: 9px; }
+            .corner-bl { bottom: 9px; left: 9px; }
+            .corner-br { bottom: 9px; right: 9px; }
+
+            .orb { filter: blur(70px); }
+            .orb-1 { width: 300px; height: 300px; top: -100px; left: -100px; }
+            .orb-2 { width: 280px; height: 280px; bottom: -90px; right: -90px; }
+            .orb-3 { display: none; }
+            .ring { width: min(420px, 160vmin); height: min(420px, 160vmin); }
+            .ring-2 { width: min(560px, 200vmin); height: min(560px, 200vmin); }
+        }
+
+        @media (max-width: 360px) {
+            .hero { padding: 20px 15px 16px; }
+            .avatar { width: 48px; height: 48px; font-size: 1.2rem; }
+            .hero-greeting h2 { font-size: 1.1rem; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .stars, .stars-2, .orb, .ring, .particle, .scan-beam, .status-dot,
+            .hero, .card, .pill .dot, .sidebar {
+                animation: none !important;
+                transition: none !important;
+            }
+        }
+
+        @media (max-height: 600px) and (orientation: landscape) {
+            .sidebar { padding-top: 16px; padding-bottom: 16px; }
+            #loading-screen { min-height: 40vh; }
+        }
+    </style>
+</head>
+<body>
+    <!-- Background decor -->
+    <div class="stars"></div>
+    <div class="stars-2"></div>
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+    <div class="grid-overlay"></div>
+    <div class="ring"></div>
+    <div class="ring ring-2"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+
+    <!-- Loading -->
+    <div id="loading-screen">
+        <div class="spinner"></div>
+        <span>Loading your mission…</span>
+    </div>
+
+    <!-- App shell -->
+    <div id="dashboard-root" class="hidden">
+        <div class="app-shell">
+            <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+            <!-- Sidebar -->
+            <aside id="sidebar" class="sidebar open">
+                <div class="sidebar-header">
+                    <div class="brand-mark" id="sidebar-brand"></div>
+                    <div>
+                        <h1>Apollo Missions</h1>
+                        <p>Control Center</p>
+                    </div>
+                </div>
+
+                <div class="nav-label">Navigation</div>
+                <ul class="nav-list" id="nav-list"></ul>
+
+                <div class="sidebar-footer">
+                    <button id="logout-btn" class="logout-btn">Sign Out</button>
+                </div>
+            </aside>
+
+            <!-- Main -->
+            <div class="main">
+                <header class="topbar">
+                    <button id="hamburger-btn" class="hamburger-btn" aria-label="Toggle menu">☰</button>
+                    <div class="topbar-title">Dashboard</div>
+                    <div class="topbar-right">
+                        <span class="pill"><span class="dot"></span> Online</span>
+                    </div>
+                </header>
+
+                <main class="content">
+                    <div class="card hero">
+                        <div class="scan-beam"></div>
+                        <span class="corner corner-tl"></span>
+                        <span class="corner corner-tr"></span>
+                        <span class="corner corner-bl"></span>
+                        <span class="corner corner-br"></span>
+
+                        <div class="hero-top">
+                            <div class="avatar">
+                                <img id="user-avatar" alt="Profile picture">
+                                <span id="user-initial">U</span>
+                            </div>
+                            <div class="hero-greeting">
+                                <div class="eyebrow">Welcome back</div>
+                                <h2 id="welcome-name">User</h2>
+                                <p>Your mission control center is ready.</p>
+                            </div>
+                        </div>
+
+                        <div class="divider"></div>
+
+                        <div class="info-grid">
+                            <div class="info-row">
+                                <span class="label">Username</span>
+                                <span class="value" id="username-display">—</span>
+                            </div>
+                            <div class="info-row">
+                                <span class="label">Email</span>
+                                <span class="value" id="user-email">—</span>
+                            </div>
+                            <div class="info-row">
+                                <span class="label">User ID (UID)</span>
+                                <span class="value mono" id="uid-display">—</span>
+                            </div>
+                            <div class="info-row">
+                                <span class="label">
+                                    <span class="status-dot"></span>
+                                    Session Status
+                                </span>
+                                <span class="value" id="status-text">Active &amp; secure</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="footer-note">
+                        <span class="status-dot"></span>
+                        Secure session · Apollo Missions
+                    </div>
+                </main>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ------------------------------------------------------------
+        // Sidebar open/close logic
+        // ------------------------------------------------------------
+        const sidebar = document.getElementById('sidebar');
+        const sidebarOverlay = document.getElementById('sidebar-overlay');
+        const hamburgerBtn = document.getElementById('hamburger-btn');
+        const MOBILE_BREAKPOINT = 860;
+
+        function isMobile() {
+            return window.innerWidth <= MOBILE_BREAKPOINT;
+        }
+
+        function setSidebar(open) {
+            if (open) {
+                sidebar.classList.add('open');
+                if (isMobile()) sidebarOverlay.classList.add('active');
+            } else {
+                sidebar.classList.remove('open');
+                sidebarOverlay.classList.remove('active');
+            }
+        }
+
+        function applyInitialSidebarState() {
+            if (isMobile()) {
+                setSidebar(false);
+            } else {
+                setSidebar(true);
+            }
+        }
+
+        applyInitialSidebarState();
+
+        hamburgerBtn.addEventListener('click', () => {
+            const isOpen = sidebar.classList.contains('open');
+            setSidebar(!isOpen);
+        });
+
+        sidebarOverlay.addEventListener('click', () => {
+            setSidebar(false);
+        });
+
+        let lastIsMobile = isMobile();
+        window.addEventListener('resize', () => {
+            const nowMobile = isMobile();
+            if (nowMobile !== lastIsMobile) {
+                lastIsMobile = nowMobile;
+                applyInitialSidebarState();
+            }
+        });
+    </script>
+</body>
+</html>
