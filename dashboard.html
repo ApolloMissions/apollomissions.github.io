@@ -58,9 +58,13 @@
         // Set brand logo
         sidebarBrand.innerHTML = `<img src="${APOLLO_LOGO}" alt="Apollo Missions" onerror="this.style.display='none';this.parentElement.textContent='AM';">`;
 
-        // Apply default PFP with fallback
-        function applyDefaultPfp() {
-            userAvatar.src = DEFAULT_PFP;
+        // Apply PFP with fallback to initial
+        function applyPfp(url, fallbackInitial) {
+            const src = url || DEFAULT_PFP;
+            userInitial.textContent = (fallbackInitial || 'U').charAt(0).toUpperCase();
+            userAvatar.style.display = 'block';
+            userInitial.style.display = 'none';
+            userAvatar.src = src;
             userAvatar.alt = "Profile picture";
             userAvatar.onerror = () => {
                 userAvatar.style.display = 'none';
@@ -70,12 +74,6 @@
 
         // ------------------------------------------------------------
         // Load tabs.txt dynamically
-        // Format:
-        // 1. Dashboard
-        // dashboard.html
-        //
-        // 2. Quiz
-        // quiz.html
         // ------------------------------------------------------------
         async function loadTabs() {
             let raw = "";
@@ -85,11 +83,9 @@
                 raw = await res.text();
             } catch (err) {
                 console.warn("[Tabs] Failed to fetch /tabs.txt:", err);
-                // Fallback so the app still works
                 raw = "1. Dashboard\ndashboard.html\n\n2. Quiz\nquiz.html\n\n3. Settings\nsettings.html";
             }
 
-            // Parse blocks: a line like "1. Name" followed by a line like "file.html"
             const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
             const tabs = [];
             for (let i = 0; i < lines.length; i++) {
@@ -99,7 +95,7 @@
                         name: m[1].trim(),
                         href: '/' + lines[i + 1].trim()
                     });
-                    i++; // skip file line
+                    i++;
                 }
             }
 
@@ -111,7 +107,6 @@
                 );
             }
 
-            // Render nav
             navList.innerHTML = "";
             tabs.forEach((tab, idx) => {
                 const li = document.createElement('li');
@@ -120,7 +115,6 @@
                 a.className = 'nav-link';
                 a.dataset.tab = tab.name.toLowerCase();
 
-                // Dot bullet
                 const dot = document.createElement('span');
                 dot.className = 'nav-dot';
                 a.appendChild(dot);
@@ -129,7 +123,6 @@
                 label.textContent = tab.name;
                 a.appendChild(label);
 
-                // Active by default if it's Dashboard (or first tab if no Dashboard)
                 const isDashboard = tab.name.toLowerCase() === 'dashboard';
                 if (isDashboard || (idx === 0 && !tabs.some(t => t.name.toLowerCase() === 'dashboard'))) {
                     a.classList.add('active');
@@ -139,7 +132,6 @@
                 navList.appendChild(li);
             });
 
-            // Close sidebar on mobile when clicking a tab
             navList.querySelectorAll('.nav-link').forEach(link => {
                 link.addEventListener('click', () => {
                     if (window.innerWidth <= 860) setSidebar(false);
@@ -147,7 +139,9 @@
             });
         }
 
-        // Auth guard
+        // ------------------------------------------------------------
+        // Auth guard + profile load
+        // ------------------------------------------------------------
         onAuthStateChanged(auth, async (user) => {
             if (!user) {
                 window.location.href = '/index.html';
@@ -155,42 +149,45 @@
             }
 
             try {
-                let username = user.displayName || null;
+                // ALWAYS resolve the real login username from Firestore via email
+                const q = query(usernamesCollection, where("email", "==", user.email));
+                const snap = await getDocs(q);
 
-                if (!username) {
-                    const q = query(usernamesCollection, where("email", "==", user.email));
-                    const snap = await getDocs(q);
-                    if (!snap.empty) {
-                        username = snap.docs[0].id;
-                    }
+                let username = null;
+                let pfpUrl = null;
+
+                if (!snap.empty) {
+                    username = snap.docs[0].id;
+                    pfpUrl = snap.docs[0].data().pfp || null;
                 }
 
+                // Fallback if no document was found
                 if (!username) {
                     username = user.email ? user.email.split('@')[0] : "User";
                 }
 
-                welcomeName.textContent = username;
+                const displayName = user.displayName || username;
+
+                welcomeName.textContent = displayName;
                 usernameDisplay.textContent = username;
                 userEmail.textContent = user.email || "—";
-                userInitial.textContent = username.charAt(0).toUpperCase();
                 uidDisplay.textContent = user.uid;
 
-                applyDefaultPfp();
+                applyPfp(pfpUrl, username);
 
                 loadingScreen.classList.add('hidden');
                 dashboardRoot.classList.remove('hidden');
 
-                // Load tabs after auth
                 loadTabs();
 
             } catch (error) {
                 console.error("[Dashboard] Error loading profile:", error);
-                welcomeName.textContent = user.email ? user.email.split('@')[0] : "User";
-                usernameDisplay.textContent = welcomeName.textContent;
+                const fallbackUsername = user.email ? user.email.split('@')[0] : "User";
+                welcomeName.textContent = user.displayName || fallbackUsername;
+                usernameDisplay.textContent = fallbackUsername;
                 userEmail.textContent = user.email || "—";
-                userInitial.textContent = (user.email || "U").charAt(0).toUpperCase();
                 uidDisplay.textContent = user.uid;
-                applyDefaultPfp();
+                applyPfp(null, fallbackUsername);
                 loadingScreen.classList.add('hidden');
                 dashboardRoot.classList.remove('hidden');
                 loadTabs();
@@ -240,15 +237,13 @@
 
         html, body {
             width: 100%;
-            min-height: 100%;
-            overflow-x: hidden;
+            height: 100%;
+            overflow: hidden;
         }
 
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
             background: var(--bg-deep);
-            min-height: 100dvh;
-            min-height: 100vh;
             color: var(--text-primary);
             -webkit-font-smoothing: antialiased;
             position: relative;
@@ -356,10 +351,11 @@
         .app-shell {
             display: flex;
             width: 100%;
-            min-height: 100dvh;
-            min-height: 100vh;
+            height: 100dvh;
+            height: 100vh;
             position: relative;
             z-index: 2;
+            overflow: hidden;
         }
 
         /* ---------- Sidebar ---------- */
@@ -373,10 +369,7 @@
             padding: 24px 16px;
             display: flex;
             flex-direction: column;
-            position: sticky;
-            top: 0;
-            height: 100dvh;
-            height: 100vh;
+            height: 100%;
             overflow-y: auto;
             transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
             z-index: 40;
@@ -512,9 +505,12 @@
             min-width: 0;
             display: flex;
             flex-direction: column;
+            height: 100%;
+            overflow: hidden;
         }
 
         .topbar {
+            flex-shrink: 0;
             display: flex;
             align-items: center;
             justify-content: space-between;
@@ -524,8 +520,6 @@
             background: rgba(10, 11, 16, 0.6);
             backdrop-filter: blur(12px);
             -webkit-backdrop-filter: blur(12px);
-            position: sticky;
-            top: 0;
             z-index: 20;
         }
         .hamburger-btn {
@@ -570,7 +564,12 @@
         @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 
         .content {
+            flex: 1;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
             padding: 28px;
+        }
+        .content-inner {
             max-width: 860px;
             width: 100%;
             margin: 0 auto;
@@ -669,6 +668,10 @@
         }
         .avatar #user-initial {
             display: none;
+            width: 100%;
+            height: 100%;
+            align-items: center;
+            justify-content: center;
         }
         .avatar::after {
             content: ''; position: absolute; inset: -3px;
@@ -770,6 +773,8 @@
                 left: 0;
                 top: 0;
                 bottom: 0;
+                height: 100dvh;
+                height: 100vh;
                 transform: translateX(-100%);
                 box-shadow: 20px 0 60px rgba(0, 0, 0, 0.6);
             }
@@ -885,53 +890,55 @@
                 </header>
 
                 <main class="content">
-                    <div class="card hero">
-                        <div class="scan-beam"></div>
-                        <span class="corner corner-tl"></span>
-                        <span class="corner corner-tr"></span>
-                        <span class="corner corner-bl"></span>
-                        <span class="corner corner-br"></span>
+                    <div class="content-inner">
+                        <div class="card hero">
+                            <div class="scan-beam"></div>
+                            <span class="corner corner-tl"></span>
+                            <span class="corner corner-tr"></span>
+                            <span class="corner corner-bl"></span>
+                            <span class="corner corner-br"></span>
 
-                        <div class="hero-top">
-                            <div class="avatar">
-                                <img id="user-avatar" alt="Profile picture">
-                                <span id="user-initial">U</span>
+                            <div class="hero-top">
+                                <div class="avatar">
+                                    <img id="user-avatar" alt="Profile picture">
+                                    <span id="user-initial">U</span>
+                                </div>
+                                <div class="hero-greeting">
+                                    <div class="eyebrow">Welcome back</div>
+                                    <h2 id="welcome-name">User</h2>
+                                    <p>Your mission control center is ready.</p>
+                                </div>
                             </div>
-                            <div class="hero-greeting">
-                                <div class="eyebrow">Welcome back</div>
-                                <h2 id="welcome-name">User</h2>
-                                <p>Your mission control center is ready.</p>
+
+                            <div class="divider"></div>
+
+                            <div class="info-grid">
+                                <div class="info-row">
+                                    <span class="label">Username</span>
+                                    <span class="value" id="username-display">—</span>
+                                </div>
+                                <div class="info-row">
+                                    <span class="label">Email</span>
+                                    <span class="value" id="user-email">—</span>
+                                </div>
+                                <div class="info-row">
+                                    <span class="label">User ID (UID)</span>
+                                    <span class="value mono" id="uid-display">—</span>
+                                </div>
+                                <div class="info-row">
+                                    <span class="label">
+                                        <span class="status-dot"></span>
+                                        Session Status
+                                    </span>
+                                    <span class="value" id="status-text">Active &amp; secure</span>
+                                </div>
                             </div>
                         </div>
 
-                        <div class="divider"></div>
-
-                        <div class="info-grid">
-                            <div class="info-row">
-                                <span class="label">Username</span>
-                                <span class="value" id="username-display">—</span>
-                            </div>
-                            <div class="info-row">
-                                <span class="label">Email</span>
-                                <span class="value" id="user-email">—</span>
-                            </div>
-                            <div class="info-row">
-                                <span class="label">User ID (UID)</span>
-                                <span class="value mono" id="uid-display">—</span>
-                            </div>
-                            <div class="info-row">
-                                <span class="label">
-                                    <span class="status-dot"></span>
-                                    Session Status
-                                </span>
-                                <span class="value" id="status-text">Active &amp; secure</span>
-                            </div>
+                        <div class="footer-note">
+                            <span class="status-dot"></span>
+                            Secure session · Apollo Missions
                         </div>
-                    </div>
-
-                    <div class="footer-note">
-                        <span class="status-dot"></span>
-                        Secure session · Apollo Missions
                     </div>
                 </main>
             </div>
