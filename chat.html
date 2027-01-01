@@ -17,6 +17,7 @@
             getFirestore,
             collection,
             doc,
+            getDoc,
             setDoc,
             addDoc,
             deleteDoc,
@@ -105,12 +106,14 @@
         const editCancelX = document.getElementById('edit-cancel-x');
         const editSaveBtn = document.getElementById('edit-save-btn');
 
-        // Add Friend modal
+        // Add Friend modal (now manual username lookup)
         const friendBackdrop = document.getElementById('friend-backdrop');
         const friendPanel = document.getElementById('friend-panel');
         const friendCloseBtn = document.getElementById('friend-close-btn');
-        const allUsersList = document.getElementById('all-users-list');
         const friendSearchInput = document.getElementById('friend-search');
+        const friendSearchBtn = document.getElementById('friend-search-btn');
+        const friendSearchStatus = document.getElementById('friend-search-status');
+        const friendResultWrap = document.getElementById('friend-result-wrap');
 
         // Confirm modal
         const confirmBackdrop = document.getElementById('confirm-backdrop');
@@ -161,6 +164,15 @@
                 .replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;')
                 .replace(/'/g, '&#039;');
+        }
+
+        // Convert URLs in plain text into clickable links (safe with escapeHtml)
+        function linkifyText(raw) {
+            const escaped = escapeHtml(raw);
+            const urlRe = /(https?:\/\/[^\s<]+)/g;
+            return escaped.replace(urlRe, (url) => {
+                return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="chat-link">${url}</a>`;
+            });
         }
 
         function keyOf(username) {
@@ -333,7 +345,6 @@
 
                 syncProfileInfo();
                 renderDMList();
-                renderFriendModalList();
                 if (activeContact) renderMessages();
             }, (err) => {
                 console.error("[Chat] allUsers error:", err);
@@ -392,7 +403,6 @@
                 });
                 syncProfileInfo();
                 renderDMList();
-                renderFriendModalList();
             }, (err) => {
                 console.error("[Chat] friends error:", err);
                 showError("Firestore permission error reading friends.");
@@ -714,60 +724,152 @@
             });
         }
 
-        function renderFriendModalList() {
-            const filter = friendSearchInput.value.trim().toLowerCase();
+        // ------------------------------------------------------------
+        // Add Friend modal — manual username lookup only
+        // ------------------------------------------------------------
+        function renderFriendSearchResult(rec) {
+            friendResultWrap.innerHTML = "";
 
-            const filtered = Array.from(allUsersMap.values()).filter(u => {
-                const k = keyOf(u.username);
-                if (k === keyOf(currentUsername)) return false;
-                if (friendsMap.has(k)) return false;
-                if (outgoingRequests.some(r => keyOf(r.to) === k)) return false;
-                return (
-                    (u.username || '').toLowerCase().includes(filter) ||
-                    resolveDisplayFor(u).toLowerCase().includes(filter)
-                );
-            });
-
-            allUsersList.innerHTML = "";
-            if (filtered.length === 0) {
-                allUsersList.innerHTML = `<div class="empty-list">No users available to add.</div>`;
+            if (!rec) {
+                friendSearchStatus.textContent = "No user found with that username.";
+                friendSearchStatus.className = 'field-status error';
                 return;
             }
 
-            filtered.forEach(u => {
-                const dn = resolveDisplayFor(u);
-                const row = document.createElement('div');
-                row.className = 'modal-user-row';
+            if (keyOf(rec.username) === keyOf(currentUsername)) {
+                friendSearchStatus.textContent = "That's you! Enter someone else's username.";
+                friendSearchStatus.className = 'field-status error';
+                return;
+            }
 
-                const avatarWrap = document.createElement('div');
-                avatarWrap.className = 'contact-avatar';
-                const img = document.createElement('img');
-                img.alt = '';
-                const fallback = document.createElement('span');
-                fallback.className = 'contact-avatar-fallback';
-                avatarWrap.appendChild(img);
-                avatarWrap.appendChild(fallback);
-                renderAvatar(img, fallback, u, dn);
+            if (friendsMap.has(keyOf(rec.username))) {
+                friendSearchStatus.textContent = "You're already friends with this user.";
+                friendSearchStatus.className = 'field-status error';
+                return;
+            }
 
-                const text = document.createElement('div');
-                text.className = 'contact-text';
-                text.innerHTML = `
-                    <div class="ct-name">${escapeHtml(dn)}</div>
-                    <div class="ct-handle">@${escapeHtml(u.username)}</div>
-                `;
+            if (outgoingRequests.some(r => keyOf(r.to) === keyOf(rec.username))) {
+                friendSearchStatus.textContent = "You already sent a request to this user.";
+                friendSearchStatus.className = 'field-status error';
+                return;
+            }
 
-                const addBtn = document.createElement('button');
-                addBtn.type = 'button';
-                addBtn.className = 'btn btn-primary small';
-                addBtn.textContent = 'Add Friend';
-                addBtn.addEventListener('click', () => sendFriendRequest(u.username));
+            friendSearchStatus.textContent = "User found!";
+            friendSearchStatus.className = 'field-status success';
 
-                row.appendChild(avatarWrap);
-                row.appendChild(text);
-                row.appendChild(addBtn);
-                allUsersList.appendChild(row);
-            });
+            const dn = resolveDisplayFor(rec);
+            const row = document.createElement('div');
+            row.className = 'modal-user-row';
+
+            const avatarWrap = document.createElement('div');
+            avatarWrap.className = 'contact-avatar';
+            const img = document.createElement('img');
+            img.alt = '';
+            const fallback = document.createElement('span');
+            fallback.className = 'contact-avatar-fallback';
+            avatarWrap.appendChild(img);
+            avatarWrap.appendChild(fallback);
+            renderAvatar(img, fallback, rec, dn);
+
+            const text = document.createElement('div');
+            text.className = 'contact-text';
+            text.innerHTML = `
+                <div class="ct-name">${escapeHtml(dn)}</div>
+                <div class="ct-handle">@${escapeHtml(rec.username)}</div>
+            `;
+
+            const addBtn = document.createElement('button');
+            addBtn.type = 'button';
+            addBtn.className = 'btn btn-primary small';
+            addBtn.textContent = 'Send Request';
+            addBtn.addEventListener('click', () => sendFriendRequest(rec.username));
+
+            row.appendChild(avatarWrap);
+            row.appendChild(text);
+            row.appendChild(addBtn);
+            friendResultWrap.appendChild(row);
         }
+
+        async function lookupUsernameAndShow() {
+            const typed = friendSearchInput.value.trim().replace(/^@/, '');
+            friendResultWrap.innerHTML = "";
+            friendSearchStatus.textContent = '';
+            friendSearchStatus.className = 'field-status';
+
+            if (!typed) {
+                friendSearchStatus.textContent = "Type a username to search.";
+                friendSearchStatus.className = 'field-status error';
+                return;
+            }
+
+            friendSearchStatus.textContent = "Searching…";
+
+            // Check local map first (case-insensitive)
+            let rec = allUsersMap.get(keyOf(typed));
+
+            // If not in local map, try exact Firestore doc lookup (in case casing differs)
+            if (!rec) {
+                try {
+                    const snap = await getDoc(doc(usernamesCollection, typed));
+                    if (snap.exists()) {
+                        const data = snap.data() || {};
+                        rec = {
+                            username: snap.id,
+                            email: data.email || '',
+                            pfp: data.pfp || null,
+                            displayName: data.displayName || null
+                        };
+                    }
+                } catch (err) {
+                    console.warn("[Chat] username lookup error:", err);
+                }
+            }
+
+            if (!rec) {
+                // Try scanning loaded users for case-insensitive exact match
+                for (const u of allUsersMap.values()) {
+                    if (keyOf(u.username) === keyOf(typed)) {
+                        rec = u;
+                        break;
+                    }
+                }
+            }
+
+            if (!rec) {
+                renderFriendSearchResult(null);
+                return;
+            }
+
+            renderFriendSearchResult(rec);
+        }
+
+        function openFriendModal() {
+            friendBackdrop.classList.add('open');
+            friendPanel.classList.add('open');
+            friendSearchInput.value = '';
+            friendSearchStatus.textContent = '';
+            friendSearchStatus.className = 'field-status';
+            friendResultWrap.innerHTML = '';
+            setTimeout(() => friendSearchInput.focus(), 120);
+        }
+
+        function closeFriendModal() {
+            friendBackdrop.classList.remove('open');
+            friendPanel.classList.remove('open');
+        }
+
+        addFriendBtn.addEventListener('click', openFriendModal);
+        friendCloseBtn.addEventListener('click', closeFriendModal);
+        friendBackdrop.addEventListener('click', closeFriendModal);
+
+        friendSearchBtn.addEventListener('click', lookupUsernameAndShow);
+
+        friendSearchInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                lookupUsernameAndShow();
+            }
+        });
 
         // ------------------------------------------------------------
         // Chat / messages
@@ -866,11 +968,6 @@
 
             const total = lastMessages.length;
 
-            // Grouping info:
-            // - newSenderGroup: extra spacing + show sender meta on TOP of group
-            // - showReceipt: ONLY on the very last outgoing message of a same-sender
-            //   block (or last message overall) so multiple messages in a row only show
-            //   one Read/Sent receipt at the bottom.
             const groups = lastMessages.map((msg, idx) => {
                 const prev = idx > 0 ? lastMessages[idx - 1] : null;
                 const next = idx < total - 1 ? lastMessages[idx + 1] : null;
@@ -880,18 +977,14 @@
 
                 const newSenderGroup = !sameSenderAsPrev;
 
-                // Show username + time on the TOP (first) message of each sender group,
-                // and also if the minute changes compared to the previous message from same sender.
                 let showMetaOnTop = newSenderGroup;
                 if (sameSenderAsPrev && prev && !sameMinute(prev.createdAt, msg.createdAt)) {
                     showMetaOnTop = true;
                 }
 
-                // Read/Sent receipt: only show on the LAST outgoing message of a same-sender block
                 const isLastOfSenderBlock = !sameSenderAsNext;
                 let showReceipt = isLastOfSenderBlock;
                 if (sameSenderAsNext && next) {
-                    // If the next message is also mine and in the same minute/group, hide receipt here
                     if (keyOf(next.from) === keyOf(currentUsername) &&
                         sameMinute(msg.createdAt, next.createdAt)) {
                         showReceipt = false;
@@ -969,13 +1062,13 @@
 
                 const textDiv = document.createElement('div');
                 textDiv.className = 'mb-text';
-                textDiv.textContent = msg.text || '';
+                // Render URLs as clickable links
+                textDiv.innerHTML = linkifyText(msg.text || '');
                 bubble.appendChild(textDiv);
 
                 content.appendChild(meta);
                 content.appendChild(bubble);
 
-                // Read / Sent receipt ONLY on the last outgoing bubble of the group
                 if (isMine && grp.showReceipt) {
                     const receipt = document.createElement('div');
                     receipt.className = 'msg-receipt';
@@ -990,7 +1083,7 @@
                     content.appendChild(receipt);
                 }
 
-                // Desktop hover actions in compact pill toolbar
+                // Desktop hover actions
                 const actionsWrap = document.createElement('div');
                 actionsWrap.className = 'msg-actions-wrap';
 
@@ -1039,7 +1132,7 @@
                 row.appendChild(content);
                 row.appendChild(actionsWrap);
 
-                // Mobile long-press: 200ms hold shows hint; releasing hides hint / opens sheet
+                // Mobile long-press
                 let pressTimer = null;
                 let hintActive = false;
                 let longPressed = false;
@@ -1280,21 +1373,8 @@
         });
 
         // ------------------------------------------------------------
-        // Modals / panels
+        // Confirm modal
         // ------------------------------------------------------------
-        function openFriendModal() {
-            friendBackdrop.classList.add('open');
-            friendPanel.classList.add('open');
-            renderFriendModalList();
-        }
-        function closeFriendModal() {
-            friendBackdrop.classList.remove('open');
-            friendPanel.classList.remove('open');
-        }
-        addFriendBtn.addEventListener('click', openFriendModal);
-        friendCloseBtn.addEventListener('click', closeFriendModal);
-        friendBackdrop.addEventListener('click', closeFriendModal);
-
         let confirmAction = null;
         function askConfirm(title, message, onConfirm) {
             confirmTitle.textContent = title;
@@ -1573,6 +1653,16 @@
         }
 
         .hidden { display: none !important; }
+
+        .chat-link {
+            color: #ffffff;
+            text-decoration: underline;
+            word-break: break-all;
+            font-weight: 600;
+        }
+        .message-bubble.theirs .chat-link {
+            color: #93aaff;
+        }
 
         .app-shell {
             display: flex;
@@ -2369,14 +2459,25 @@
 
         .modal-body { padding: 14px 16px 18px; overflow-y: auto; }
         .modal-search { margin-bottom: 12px; }
+        .friend-search-row {
+            display: flex; gap: 8px; align-items: center;
+        }
+        .friend-search-row input { flex: 1; min-width: 0; }
         .all-users-list { display: flex; flex-direction: column; gap: 6px; }
         .modal-user-row {
             display: flex; align-items: center; gap: 10px;
             padding: 8px 10px; border-radius: 12px;
             border: 1px solid var(--border-subtle);
             background: var(--bg-panel-2);
+            margin-top: 10px;
         }
         .modal-user-row .contact-text { flex: 1; min-width: 0; }
+        .field-status {
+            font-size: 0.8rem; margin-top: 10px; min-height: 18px;
+            font-weight: 500; color: var(--text-secondary);
+        }
+        .field-status.success { color: var(--success); }
+        .field-status.error { color: var(--danger); }
 
         .confirm-panel { width: min(360px, calc(100vw - 32px)); max-height: none; }
         .confirm-body { padding: 18px; }
@@ -2636,7 +2737,7 @@
         </div>
     </div>
 
-    <!-- Add Friend Modal -->
+    <!-- Add Friend Modal (manual username lookup) -->
     <div id="friend-backdrop" class="modal-backdrop"></div>
     <div id="friend-panel" class="modal-panel" role="dialog" aria-modal="true">
         <div class="modal-header">
@@ -2645,9 +2746,13 @@
         </div>
         <div class="modal-body">
             <div class="modal-search">
-                <input type="text" id="friend-search" placeholder="Search users…" autocomplete="off">
+                <div class="friend-search-row">
+                    <input type="text" id="friend-search" placeholder="Enter username…" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off">
+                    <button type="button" id="friend-search-btn" class="btn btn-primary small">Search</button>
+                </div>
+                <div id="friend-search-status" class="field-status"></div>
+                <div id="friend-result-wrap" class="all-users-list"></div>
             </div>
-            <div class="all-users-list" id="all-users-list"></div>
         </div>
     </div>
 
