@@ -148,6 +148,9 @@
         let typingHeartbeatTimer = null;
         let lastTypingWrite = 0;
         let seenMessageIds = new Set();
+        // Background-in-page listeners: watch every friend chat, not just the open chat.
+        const backgroundChatListeners = new Map();
+        const backgroundSeenMessageIds = new Map();
         let friendsUnsub = null;
         let allUsersUnsub = null;
         let incomingUnsub = null;
@@ -411,6 +414,7 @@
                 });
                 syncProfileInfo();
                 renderDMList();
+                refreshBackgroundMessageListeners();
             }, (err) => {
                 console.error("[Chat] friends error:", err);
                 showError("Firestore permission error reading friends.");
@@ -898,6 +902,62 @@
             setChatViewOpen(false);
             messagesEl.innerHTML = "";
             renderDMList();
+        }
+
+
+        // Keep message listeners active for every friend, even when no chat is open.
+        // The first snapshot only seeds message IDs; later incoming messages notify.
+        function refreshBackgroundMessageListeners() {
+            if (!currentUsername) return;
+
+            const wanted = new Map();
+            friendsMap.forEach((friend) => {
+                if (!friend || !friend.username) return;
+                const chatId = getChatId(currentUsername, friend.username);
+                wanted.set(chatId, friend.username);
+            });
+
+            for (const [chatId, unsubscribe] of backgroundChatListeners.entries()) {
+                if (!wanted.has(chatId)) {
+                    try { unsubscribe(); } catch (_) {}
+                    backgroundChatListeners.delete(chatId);
+                    backgroundSeenMessageIds.delete(chatId);
+                }
+            }
+
+            for (const [chatId, friendUsername] of wanted.entries()) {
+                if (backgroundChatListeners.has(chatId)) continue;
+
+                const seen = new Set();
+                let initialSnapshot = true;
+                backgroundSeenMessageIds.set(chatId, seen);
+                const msgsRef = collection(db, "chats", chatId, "messages");
+                const messagesQuery = query(msgsRef, orderBy("createdAt", "asc"));
+
+                const unsubscribe = onSnapshot(messagesQuery, (snap) => {
+                    snap.docChanges().forEach((change) => {
+                        if (change.type !== "added") return;
+                        const data = change.doc.data() || {};
+                        const alreadySeen = seen.has(change.doc.id);
+                        seen.add(change.doc.id);
+
+                        // Initial history must not trigger a burst of old notifications.
+                        if (alreadySeen || initialSnapshot) return;
+                        if (keyOf(data.from) === keyOf(currentUsername)) return;
+
+                        showMessageNotification({
+                            id: change.doc.id,
+                            ...data,
+                            from: data.from || friendUsername
+                        });
+                    });
+                    initialSnapshot = false;
+                }, (err) => {
+                    console.warn(`[Chat] background message listener failed for ${chatId}:`, err);
+                });
+
+                backgroundChatListeners.set(chatId, unsubscribe);
+            }
         }
 
         function selectContact(username) {
@@ -1457,7 +1517,7 @@
                 const notice = new Notification(`New message from ${senderName}`, {
                     body: String(msg.text || 'Sent you a message').slice(0, 180),
                     icon: getPfp(sender),
-                    tag: `apollo-message-${activeChatId || msg.from}`,
+                    tag: `apollo-message-${getChatId(currentUsername, msg.from)}`,
                     renotify: true
                 });
                 notice.onclick = () => {
@@ -1596,6 +1656,11 @@
         // ------------------------------------------------------------
         onAuthStateChanged(auth, async (user) => {
             if (!user) {
+                for (const unsubscribe of backgroundChatListeners.values()) {
+                    try { unsubscribe(); } catch (_) {}
+                }
+                backgroundChatListeners.clear();
+                backgroundSeenMessageIds.clear();
                 window.location.href = '/index.html';
                 return;
             }
