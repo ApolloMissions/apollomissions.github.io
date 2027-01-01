@@ -7,5 +7,8 @@ chat.html
 3. Quiz
 quiz.html
 
-4. Settings
+4. Games
+games.html
+
+5. Settings
 settings.html
