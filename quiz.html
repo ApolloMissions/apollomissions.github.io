@@ -1061,6 +1061,18 @@
         // ------------------------------------------------------------
         // Quiz Results viewer (owner sees all users + dropdowns)
         // ------------------------------------------------------------
+        // Shared decoder for multi-select answers. Firestore stores these as
+        // JSON strings because nested arrays are not supported.
+        function decodeMultiAnswer(value) {
+            if (Array.isArray(value)) return value.map(Number); // legacy result compatibility
+            try {
+                const parsed = JSON.parse(value || '[]');
+                return Array.isArray(parsed) ? parsed.map(Number) : [];
+            } catch {
+                return [];
+            }
+        }
+
         function openResultsModal(quiz) {
             quizResultsTitle.textContent = `Results · ${quiz.title || 'Untitled Quiz'}`;
             quizResultsBody.innerHTML = "";
