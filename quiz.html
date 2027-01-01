@@ -1,1 +1,2329 @@
-shhh... under construction 🤫🤫
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#06070b">
+    <title>Quiz · Apollo Missions</title>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js";
+        import { getAnalytics } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-analytics.js";
+        import {
+            getAuth,
+            onAuthStateChanged,
+            signOut
+        } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
+        import {
+            getFirestore,
+            collection,
+            doc,
+            setDoc,
+            addDoc,
+            deleteDoc,
+            updateDoc,
+            query,
+            where,
+            onSnapshot,
+            serverTimestamp,
+            getDocs,
+            getDoc
+        } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyAOu2WoDgD2xXa3xClA4nd3XfrCx9ZI-Kc",
+            authDomain: "apollomissions-fd344.firebaseapp.com",
+            projectId: "apollomissions-fd344",
+            storageBucket: "apollomissions-fd344.firebasestorage.app",
+            messagingSenderId: "215806088407",
+            appId: "1:215806088407:web:881632d5302b43c8384c92",
+            measurementId: "G-98J6K50Z3J"
+        };
+
+        const SITE_BASE = "https://apollomissions.github.io";
+
+        const app = initializeApp(firebaseConfig);
+        const analytics = getAnalytics(app);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        const usernamesCollection = collection(db, "usernames");
+        const quizzesCollection = collection(db, "quizzes");
+
+        const DEFAULT_PFP = "https://i.pinimg.com/originals/47/0f/a8/470fa8ecdf5bb4efbedc3e05751bfa17.jpg?nii=t";
+        const APOLLO_LOGO = "https://i.pinimg.com/originals/e7/89/5c/e7895c39034de00da9c0baf9e55470f3.png";
+
+        // DOM
+        const loadingScreen = document.getElementById('loading-screen');
+        const quizRoot = document.getElementById('quiz-root');
+        const logoutBtn = document.getElementById('logout-btn');
+        const navList = document.getElementById('nav-list');
+        const sidebarBrand = document.getElementById('sidebar-brand');
+        const errorBanner = document.getElementById('error-banner');
+
+        const viewHome = document.getElementById('view-home');
+        const viewCreate = document.getElementById('view-create');
+        const viewTake = document.getElementById('view-take');
+        const viewResult = document.getElementById('view-result');
+
+        const tabMyQuizzes = document.getElementById('tab-my-quizzes');
+        const tabTakeQuiz = document.getElementById('tab-take-quiz');
+        const tabCreateQuiz = document.getElementById('tab-create-quiz');
+
+        const myQuizzesList = document.getElementById('my-quizzes-list');
+        const takeCodeInput = document.getElementById('take-code-input');
+        const takeCodeBtn = document.getElementById('take-code-btn');
+        const takeStatus = document.getElementById('take-status');
+
+        // Create form
+        const createTitleInput = document.getElementById('create-title');
+        const questionsContainer = document.getElementById('questions-container');
+        const addQuestionBtn = document.getElementById('add-question-btn');
+        const saveQuizBtn = document.getElementById('save-quiz-btn');
+        const createBackBtn = document.getElementById('create-back-btn');
+        const createStatus = document.getElementById('create-status');
+        const draftBadge = document.getElementById('draft-badge');
+
+        // Take view
+        const takeQuizTitle = document.getElementById('take-quiz-title');
+        const takeQuizMeta = document.getElementById('take-quiz-meta');
+        const takeQuestionsContainer = document.getElementById('take-questions-container');
+        const submitQuizBtn = document.getElementById('submit-quiz-btn');
+        const takeBackBtn = document.getElementById('take-back-btn');
+        const takeSubmitStatus = document.getElementById('take-submit-status');
+
+        // Result view
+        const resultScoreEl = document.getElementById('result-score');
+        const resultTitleEl = document.getElementById('result-title');
+        const resultDetailsEl = document.getElementById('result-details');
+        const resultBreakdownEl = document.getElementById('result-breakdown');
+        const resultBackBtn = document.getElementById('result-back-btn');
+
+        // Share modal
+        const shareBackdrop = document.getElementById('share-backdrop');
+        const sharePanel = document.getElementById('share-panel');
+        const shareCloseBtn = document.getElementById('share-close-btn');
+        const shareLinkAnchor = document.getElementById('share-link-anchor');
+        const shareCodeDisplay = document.getElementById('share-code-display');
+        const shareCopyLinkBtn = document.getElementById('share-copy-link-btn');
+        const shareCopyCodeBtn = document.getElementById('share-copy-code-btn');
+        const shareSendDmBtn = document.getElementById('share-send-dm-btn');
+        const shareDmStatus = document.getElementById('share-dm-status');
+
+        // DM picker modal
+        const dmBackdrop = document.getElementById('dm-backdrop');
+        const dmPanel = document.getElementById('dm-panel-modal');
+        const dmCloseBtn = document.getElementById('dm-close-btn');
+        const dmFriendsList = document.getElementById('dm-friends-list');
+
+        // Results viewer modal
+        const quizResultsBackdrop = document.getElementById('quiz-results-backdrop');
+        const quizResultsPanel = document.getElementById('quiz-results-panel');
+        const quizResultsCloseBtn = document.getElementById('quiz-results-close-btn');
+        const quizResultsTitle = document.getElementById('quiz-results-title');
+        const quizResultsBody = document.getElementById('quiz-results-body');
+
+        // Confirm modal
+        const confirmBackdrop = document.getElementById('confirm-backdrop');
+        const confirmPanel = document.getElementById('confirm-panel');
+        const confirmTitle = document.getElementById('confirm-title');
+        const confirmMessage = document.getElementById('confirm-message');
+        const confirmCancelBtn = document.getElementById('confirm-cancel-btn');
+        const confirmOkBtn = document.getElementById('confirm-ok-btn');
+
+        sidebarBrand.innerHTML = `<img src="${APOLLO_LOGO}" alt="Apollo Missions" onerror="this.style.display='none';this.parentElement.textContent='AM';">`;
+
+        let currentUser = null;
+        let currentUsername = null;
+        let currentDisplayName = null;
+
+        let myQuizzes = [];
+        let myQuizzesUnsub = null;
+        let friendsMap = new Map();
+        let friendsUnsub = null;
+        let activeQuiz = null;
+        let activeQuizId = null;
+        let shareTargetQuiz = null;
+        let createQuestions = [];
+
+        // ------------------------------------------------------------
+        // Helpers
+        // ------------------------------------------------------------
+        function showError(msg) {
+            errorBanner.textContent = msg;
+            errorBanner.classList.remove('hidden');
+        }
+        function clearError() {
+            errorBanner.textContent = '';
+            errorBanner.classList.add('hidden');
+        }
+
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        function keyOf(username) {
+            return (username || '').toLowerCase();
+        }
+
+        function formatUserTag(display, username) {
+            const d = (display || username || 'User').trim();
+            const u = (username || '').trim();
+            if (!u) return escapeHtml(d);
+            return `${escapeHtml(d)} <span class="user-handle">(@${escapeHtml(u)})</span>`;
+        }
+
+        function formatEST(ts) {
+            let date;
+            if (!ts) return '';
+            if (typeof ts.toDate === 'function') date = ts.toDate();
+            else date = new Date(ts);
+
+            const fmt = new Intl.DateTimeFormat('en-US', {
+                timeZone: 'America/New_York',
+                month: 'short',
+                day: 'numeric',
+                hour: 'numeric',
+                minute: '2-digit',
+                hour12: true
+            });
+            return fmt.format(date);
+        }
+
+        function makeCode(len = 6) {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let out = '';
+            for (let i = 0; i < len; i++) {
+                out += chars[Math.floor(Math.random() * chars.length)];
+            }
+            return out;
+        }
+
+        function getPfp(rec) {
+            if (rec && rec.pfp) return rec.pfp;
+            return DEFAULT_PFP;
+        }
+
+        function renderAvatar(imgEl, fallbackEl, rec, nameFallback) {
+            const url = getPfp(rec);
+            if (fallbackEl) {
+                fallbackEl.textContent = (nameFallback || 'U').charAt(0).toUpperCase();
+            }
+            imgEl.style.display = 'block';
+            if (fallbackEl) fallbackEl.style.display = 'none';
+            imgEl.src = url;
+            imgEl.onerror = () => {
+                imgEl.style.display = 'none';
+                if (fallbackEl) fallbackEl.style.display = 'flex';
+            };
+        }
+
+        function getChatId(u1, u2) {
+            return [keyOf(u1), keyOf(u2)].sort().join('__');
+        }
+
+        function resolveDisplayFor(rec, msgFallback) {
+            if (rec && rec.displayName) return rec.displayName;
+            if (msgFallback) return msgFallback;
+            if (rec && rec.username) return rec.username;
+            return 'User';
+        }
+
+        async function resolveMyUsername(user) {
+            const snap = await getDocs(usernamesCollection);
+            let match = null;
+            snap.forEach(d => {
+                const data = d.data() || {};
+                if (data.email && user.email &&
+                    data.email.toLowerCase() === user.email.toLowerCase()) {
+                    match = { username: d.id, data };
+                }
+            });
+            if (match) return match;
+
+            const dn = (user.displayName || '').toLowerCase();
+            snap.forEach(d => {
+                if (!match && d.id.toLowerCase() === dn) {
+                    match = { username: d.id, data: d.data() || {} };
+                }
+            });
+            if (match) return match;
+
+            return { username: user.email ? user.email.split('@')[0] : "User", data: {} };
+        }
+
+        // Draft helpers
+        function draftKey() {
+            return `apollo_quiz_draft_${keyOf(currentUsername || 'guest')}`;
+        }
+        function saveDraft() {
+            if (!currentUsername) return;
+            try {
+                const draft = {
+                    title: createTitleInput.value || '',
+                    questions: createQuestions
+                };
+                localStorage.setItem(draftKey(), JSON.stringify(draft));
+                draftBadge.classList.remove('hidden');
+            } catch (e) {
+                console.warn("[Quiz] draft save failed:", e);
+            }
+        }
+        function loadDraft() {
+            if (!currentUsername) return false;
+            try {
+                const raw = localStorage.getItem(draftKey());
+                if (!raw) return false;
+                const parsed = JSON.parse(raw);
+                if (!parsed || !Array.isArray(parsed.questions) || parsed.questions.length === 0) return false;
+                createTitleInput.value = parsed.title || '';
+                createQuestions = parsed.questions;
+                draftBadge.classList.remove('hidden');
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
+        function clearDraft() {
+            try {
+                localStorage.removeItem(draftKey());
+                draftBadge.classList.add('hidden');
+            } catch (e) {}
+        }
+
+        // ------------------------------------------------------------
+        // Tabs
+        // ------------------------------------------------------------
+        async function loadTabs() {
+            let raw = "";
+            try {
+                const res = await fetch('/tabs.txt', { cache: 'no-store' });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                raw = await res.text();
+            } catch (err) {
+                raw = "1. Dashboard\ndashboard.html\n\n2. Quiz\nquiz.html\n\n3. Settings\nsettings.html\n\n4. Chat\nchat.html";
+            }
+
+            const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            const tabs = [];
+            for (let i = 0; i < lines.length; i++) {
+                const m = lines[i].match(/^\d+\.\s*(.+)$/);
+                if (m && lines[i + 1] && /\.html$/i.test(lines[i + 1])) {
+                    tabs.push({ name: m[1].trim(), href: '/' + lines[i + 1].trim() });
+                    i++;
+                }
+            }
+            if (!tabs.some(t => t.name.toLowerCase() === 'quiz')) {
+                tabs.push({ name: "Quiz", href: "/quiz.html" });
+            }
+
+            navList.innerHTML = "";
+            tabs.forEach(tab => {
+                const li = document.createElement('li');
+                const a = document.createElement('a');
+                a.href = tab.href;
+                a.className = 'nav-link';
+                a.dataset.tab = tab.name.toLowerCase();
+
+                const dot = document.createElement('span');
+                dot.className = 'nav-dot';
+                a.appendChild(dot);
+
+                const label = document.createElement('span');
+                label.textContent = tab.name;
+                a.appendChild(label);
+
+                if (tab.name.toLowerCase() === 'quiz') a.classList.add('active');
+
+                li.appendChild(a);
+                navList.appendChild(li);
+            });
+
+            navList.querySelectorAll('.nav-link').forEach(link => {
+                link.addEventListener('click', () => {
+                    if (window.innerWidth <= 860) setSidebar(false);
+                });
+            });
+        }
+
+        // ------------------------------------------------------------
+        // View switching
+        // ------------------------------------------------------------
+        function showView(view) {
+            viewHome.classList.add('hidden');
+            viewCreate.classList.add('hidden');
+            viewTake.classList.add('hidden');
+            viewResult.classList.add('hidden');
+            if (view) view.classList.remove('hidden');
+        }
+
+        // ------------------------------------------------------------
+        // My Quizzes listener
+        // ------------------------------------------------------------
+        function listenMyQuizzes() {
+            if (!currentUsername) return;
+            if (myQuizzesUnsub) myQuizzesUnsub();
+
+            const q = query(
+                quizzesCollection,
+                where("ownerKey", "==", keyOf(currentUsername))
+            );
+
+            myQuizzesUnsub = onSnapshot(q, (snap) => {
+                clearError();
+                myQuizzes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                myQuizzes.sort((a, b) => {
+                    const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+                    const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+                    return tb - ta;
+                });
+                renderMyQuizzes();
+            }, (err) => {
+                console.error("[Quiz] myQuizzes error:", err);
+                showError("Could not load your quizzes: " + (err.message || err.code));
+            });
+        }
+
+        function renderMyQuizzes() {
+            myQuizzesList.innerHTML = "";
+            if (myQuizzes.length === 0) {
+                myQuizzesList.innerHTML = `<div class="empty-list">You haven't created any quizzes yet. Tap <b>+ Create Quiz</b> to make one!</div>`;
+                return;
+            }
+
+            myQuizzes.forEach(qz => {
+                const card = document.createElement('div');
+                card.className = 'quiz-card';
+
+                const count = Array.isArray(qz.questions) ? qz.questions.length : 0;
+                const resultCount = qz.results ? Object.keys(qz.results).length : 0;
+
+                card.innerHTML = `
+                    <div class="quiz-card-top">
+                        <div class="quiz-card-title">${escapeHtml(qz.title || 'Untitled Quiz')}</div>
+                        <div class="quiz-code-badge">Code: ${escapeHtml(qz.code || '—')}</div>
+                    </div>
+                    <div class="quiz-card-meta">
+                        ${count} question${count === 1 ? '' : 's'} · ${resultCount} result${resultCount === 1 ? '' : 's'} · Created ${formatEST(qz.createdAt)}
+                    </div>
+                    <div class="quiz-card-actions">
+                        <button type="button" class="btn btn-primary small" data-action="share">Share</button>
+                        <button type="button" class="btn btn-secondary small" data-action="retry">Take / Retry</button>
+                        <button type="button" class="btn btn-secondary small" data-action="results">Results (${resultCount})</button>
+                        <button type="button" class="btn btn-secondary small danger" data-action="delete">Delete</button>
+                    </div>
+                `;
+
+                card.querySelector('[data-action="share"]').addEventListener('click', () => openShareModal(qz));
+                card.querySelector('[data-action="retry"]').addEventListener('click', () => startTakingQuiz(qz));
+                card.querySelector('[data-action="results"]').addEventListener('click', () => openResultsModal(qz));
+                card.querySelector('[data-action="delete"]').addEventListener('click', () => {
+                    askConfirm('Delete quiz?', `Delete "${qz.title || 'Untitled Quiz'}"? This cannot be undone.`, async () => {
+                        try {
+                            await deleteDoc(doc(db, "quizzes", qz.id));
+                        } catch (err) {
+                            showError("Could not delete quiz: " + (err.message || err.code));
+                        }
+                    });
+                });
+
+                myQuizzesList.appendChild(card);
+            });
+        }
+
+        // ------------------------------------------------------------
+        // Create quiz builder + Draft
+        // ------------------------------------------------------------
+        function newQuestionObj() {
+            return {
+                text: '',
+                options: ['', '', '', ''],
+                correctIndex: 0
+            };
+        }
+
+        function renderCreateQuestions() {
+            questionsContainer.innerHTML = "";
+            createQuestions.forEach((q, qIdx) => {
+                const block = document.createElement('div');
+                block.className = 'q-builder-block';
+
+                const header = document.createElement('div');
+                header.className = 'q-builder-header';
+                header.innerHTML = `<span>Question ${qIdx + 1}</span>`;
+
+                const removeQBtn = document.createElement('button');
+                removeQBtn.type = 'button';
+                removeQBtn.className = 'btn btn-secondary small danger';
+                removeQBtn.textContent = 'Remove';
+                removeQBtn.addEventListener('click', () => {
+                    createQuestions.splice(qIdx, 1);
+                    renderCreateQuestions();
+                    saveDraft();
+                });
+                header.appendChild(removeQBtn);
+
+                const qInput = document.createElement('input');
+                qInput.type = 'text';
+                qInput.className = 'q-input';
+                qInput.placeholder = 'Question text…';
+                qInput.value = q.text;
+                qInput.addEventListener('input', () => {
+                    q.text = qInput.value;
+                    saveDraft();
+                });
+
+                const optionsWrap = document.createElement('div');
+                optionsWrap.className = 'q-options-wrap';
+
+                q.options.forEach((opt, oIdx) => {
+                    const row = document.createElement('div');
+                    row.className = 'q-option-row';
+
+                    const radio = document.createElement('input');
+                    radio.type = 'radio';
+                    radio.name = `correct_${qIdx}`;
+                    radio.checked = q.correctIndex === oIdx;
+                    radio.title = 'Select correct option';
+                    radio.addEventListener('change', () => {
+                        q.correctIndex = oIdx;
+                        saveDraft();
+                    });
+
+                    const optInput = document.createElement('input');
+                    optInput.type = 'text';
+                    optInput.placeholder = `Option ${oIdx + 1}`;
+                    optInput.value = opt;
+                    optInput.addEventListener('input', () => {
+                        q.options[oIdx] = optInput.value;
+                        saveDraft();
+                    });
+
+                    const delOptBtn = document.createElement('button');
+                    delOptBtn.type = 'button';
+                    delOptBtn.className = 'q-opt-del';
+                    delOptBtn.textContent = '✕';
+                    delOptBtn.title = 'Remove option';
+                    delOptBtn.addEventListener('click', () => {
+                        if (q.options.length <= 2) return;
+                        q.options.splice(oIdx, 1);
+                        if (q.correctIndex >= q.options.length) q.correctIndex = 0;
+                        renderCreateQuestions();
+                        saveDraft();
+                    });
+
+                    row.appendChild(radio);
+                    row.appendChild(optInput);
+                    row.appendChild(delOptBtn);
+                    optionsWrap.appendChild(row);
+                });
+
+                const addOptBtn = document.createElement('button');
+                addOptBtn.type = 'button';
+                addOptBtn.className = 'btn btn-secondary small';
+                addOptBtn.textContent = '+ Add Option';
+                addOptBtn.addEventListener('click', () => {
+                    if (q.options.length >= 6) return;
+                    q.options.push('');
+                    renderCreateQuestions();
+                    saveDraft();
+                });
+                optionsWrap.appendChild(addOptBtn);
+
+                block.appendChild(header);
+                block.appendChild(qInput);
+                block.appendChild(optionsWrap);
+                questionsContainer.appendChild(block);
+            });
+        }
+
+        createTitleInput.addEventListener('input', saveDraft);
+
+        addQuestionBtn.addEventListener('click', () => {
+            createQuestions.push(newQuestionObj());
+            renderCreateQuestions();
+            saveDraft();
+        });
+
+        createBackBtn.addEventListener('click', () => {
+            saveDraft();
+            askConfirm(
+                'Leave quiz creation?',
+                'Your progress is saved as a draft automatically. Leave anyway?',
+                () => {
+                    showView(viewHome);
+                }
+            );
+        });
+
+        saveQuizBtn.addEventListener('click', async () => {
+            clearError();
+            createStatus.textContent = '';
+            createStatus.className = 'field-status';
+
+            const title = createTitleInput.value.trim();
+            if (!title) {
+                createStatus.textContent = 'Please enter a quiz title.';
+                createStatus.className = 'field-status error';
+                return;
+            }
+            if (createQuestions.length === 0) {
+                createStatus.textContent = 'Add at least one question.';
+                createStatus.className = 'field-status error';
+                return;
+            }
+
+            for (let i = 0; i < createQuestions.length; i++) {
+                const q = createQuestions[i];
+                if (!q.text.trim()) {
+                    createStatus.textContent = `Question ${i + 1} needs text.`;
+                    createStatus.className = 'field-status error';
+                    return;
+                }
+                const filled = q.options.filter(o => o.trim()).length;
+                if (filled < 2) {
+                    createStatus.textContent = `Question ${i + 1} needs at least 2 filled options.`;
+                    createStatus.className = 'field-status error';
+                    return;
+                }
+                if (q.correctIndex >= q.options.length || !q.options[q.correctIndex]?.trim()) {
+                    createStatus.textContent = `Select a valid correct option for Question ${i + 1}.`;
+                    createStatus.className = 'field-status error';
+                    return;
+                }
+            }
+
+            createStatus.textContent = 'Saving quiz…';
+            saveQuizBtn.disabled = true;
+
+            try {
+                const code = makeCode(6);
+                const docRef = doc(quizzesCollection, code);
+
+                const questions = createQuestions.map(q => ({
+                    text: q.text.trim(),
+                    options: q.options.map(o => o.trim()),
+                    correctIndex: q.correctIndex
+                }));
+
+                const payload = {
+                    title: title,
+                    code: code,
+                    owner: currentUsername,
+                    ownerKey: keyOf(currentUsername),
+                    ownerDisplay: currentDisplayName || currentUsername,
+                    questions: questions,
+                    results: {},
+                    createdAt: serverTimestamp()
+                };
+
+                await setDoc(docRef, payload);
+
+                createStatus.textContent = 'Quiz saved! You can now share it.';
+                createStatus.className = 'field-status success';
+
+                clearDraft();
+                createTitleInput.value = '';
+                createQuestions = [newQuestionObj()];
+                renderCreateQuestions();
+
+                setTimeout(() => {
+                    openShareModal({ id: code, ...payload });
+                    showView(viewHome);
+                }, 400);
+
+            } catch (err) {
+                console.error("[Quiz] save error:", err);
+                createStatus.textContent = 'Could not save quiz: ' + (err.message || err.code);
+                createStatus.className = 'field-status error';
+            } finally {
+                saveQuizBtn.disabled = false;
+            }
+        });
+
+        // ------------------------------------------------------------
+        // Take quiz
+        // ------------------------------------------------------------
+        async function findQuizByCode(code) {
+            const clean = (code || '').trim().toUpperCase();
+            if (!clean) return null;
+            try {
+                const snap = await getDoc(doc(db, "quizzes", clean));
+                if (snap.exists()) {
+                    return { id: snap.id, ...snap.data() };
+                }
+            } catch (err) {
+                console.error("[Quiz] find by code error:", err);
+            }
+            return null;
+        }
+
+        takeCodeBtn.addEventListener('click', async () => {
+            clearError();
+            takeStatus.textContent = '';
+            const code = takeCodeInput.value.trim().toUpperCase();
+            if (!code) {
+                takeStatus.textContent = 'Enter a quiz code.';
+                takeStatus.className = 'field-status error';
+                return;
+            }
+            takeStatus.textContent = 'Looking up quiz…';
+            const found = await findQuizByCode(code);
+            if (!found) {
+                takeStatus.textContent = 'No quiz found with that code.';
+                takeStatus.className = 'field-status error';
+                return;
+            }
+            takeStatus.textContent = '';
+            startTakingQuiz(found);
+        });
+
+        function startTakingQuiz(quiz) {
+            if (!quiz || !Array.isArray(quiz.questions) || quiz.questions.length === 0) {
+                showError("This quiz has no questions.");
+                return;
+            }
+
+            activeQuiz = quiz;
+            activeQuizId = quiz.id;
+
+            takeQuizTitle.textContent = quiz.title || 'Untitled Quiz';
+            takeQuizMeta.innerHTML = `By ${formatUserTag(quiz.ownerDisplay, quiz.owner)} · ${quiz.questions.length} question${quiz.questions.length === 1 ? '' : 's'}`;
+            takeSubmitStatus.textContent = '';
+            takeSubmitStatus.className = 'field-status';
+
+            takeQuestionsContainer.innerHTML = "";
+
+            quiz.questions.forEach((q, qIdx) => {
+                const block = document.createElement('div');
+                block.className = 'q-take-block';
+
+                const titleEl = document.createElement('div');
+                titleEl.className = 'q-take-title';
+                titleEl.textContent = `${qIdx + 1}. ${q.text}`;
+
+                const optionsWrap = document.createElement('div');
+                optionsWrap.className = 'q-take-options';
+
+                q.options.forEach((opt, oIdx) => {
+                    if (!opt || !opt.trim()) return;
+                    const label = document.createElement('label');
+                    label.className = 'q-take-option';
+
+                    const radio = document.createElement('input');
+                    radio.type = 'radio';
+                    radio.name = `take_q_${qIdx}`;
+                    radio.value = String(oIdx);
+
+                    const span = document.createElement('span');
+                    span.textContent = opt;
+
+                    label.appendChild(radio);
+                    label.appendChild(span);
+                    optionsWrap.appendChild(label);
+                });
+
+                block.appendChild(titleEl);
+                block.appendChild(optionsWrap);
+                takeQuestionsContainer.appendChild(block);
+            });
+
+            showView(viewTake);
+        }
+
+        submitQuizBtn.addEventListener('click', async () => {
+            clearError();
+            if (!activeQuiz || !activeQuizId) return;
+
+            const answers = [];
+            for (let i = 0; i < activeQuiz.questions.length; i++) {
+                const selected = takeQuestionsContainer.querySelector(`input[name="take_q_${i}"]:checked`);
+                if (!selected) {
+                    takeSubmitStatus.textContent = `Please answer question ${i + 1}.`;
+                    takeSubmitStatus.className = 'field-status error';
+                    return;
+                }
+                answers.push(Number(selected.value));
+            }
+
+            let score = 0;
+            activeQuiz.questions.forEach((q, i) => {
+                if (answers[i] === q.correctIndex) score++;
+            });
+
+            const total = activeQuiz.questions.length;
+            const resultId = `${keyOf(currentUsername)}_${Date.now()}`;
+
+            takeSubmitStatus.textContent = 'Submitting…';
+            submitQuizBtn.disabled = true;
+
+            try {
+                const quizRef = doc(db, "quizzes", activeQuizId);
+
+                await updateDoc(quizRef, {
+                    [`results.${resultId}`]: {
+                        taker: currentUsername,
+                        takerKey: keyOf(currentUsername),
+                        takerDisplay: currentDisplayName || currentUsername,
+                        score: score,
+                        total: total,
+                        answers: answers,
+                        submittedAt: serverTimestamp()
+                    }
+                });
+
+                resultTitleEl.textContent = activeQuiz.title || 'Quiz Result';
+                resultScoreEl.textContent = `${score} / ${total}`;
+                resultDetailsEl.innerHTML = `
+                    <div class="summary-row">
+                        <span>Quiz</span>
+                        <b>${escapeHtml(activeQuiz.title || 'Untitled')}</b>
+                    </div>
+                    <div class="summary-row">
+                        <span>Created by</span>
+                        <b>${formatUserTag(activeQuiz.ownerDisplay, activeQuiz.owner)}</b>
+                    </div>
+                    <div class="summary-row">
+                        <span>Taken by</span>
+                        <b>${formatUserTag(currentDisplayName, currentUsername)}</b>
+                    </div>
+                    <div class="summary-row">
+                        <span>Score</span>
+                        <b>${score} / ${total} (${Math.round((score / total) * 100)}%)</b>
+                    </div>
+                `;
+
+                resultBreakdownEl.innerHTML = "";
+                activeQuiz.questions.forEach((q, idx) => {
+                    const chosenIdx = answers[idx];
+                    const chosenText = q.options[chosenIdx] ?? '(no answer)';
+                    const correctText = q.options[q.correctIndex] ?? '(none)';
+                    const isCorrect = chosenIdx === q.correctIndex;
+
+                    const item = document.createElement('div');
+                    item.className = 'breakdown-item ' + (isCorrect ? 'correct' : 'wrong');
+                    item.innerHTML = `
+                        <div class="breakdown-q">${idx + 1}. ${escapeHtml(q.text || '')}</div>
+                        <div class="breakdown-line your-line ${isCorrect ? 'correct' : 'wrong'}">
+                            <span class="line-label">Your answer:</span>
+                            <span class="line-value">${escapeHtml(chosenText)} ${isCorrect ? '✓' : '✗'}</span>
+                        </div>
+                        ${!isCorrect ? `
+                        <div class="breakdown-line correct-line">
+                            <span class="line-label">Correct answer:</span>
+                            <span class="line-value">${escapeHtml(correctText)}</span>
+                        </div>` : ''}
+                    `;
+                    resultBreakdownEl.appendChild(item);
+                });
+
+                showView(viewResult);
+            } catch (err) {
+                console.error("[Quiz] submit error:", err);
+                takeSubmitStatus.textContent = 'Could not submit results: ' + (err.message || err.code);
+                takeSubmitStatus.className = 'field-status error';
+            } finally {
+                submitQuizBtn.disabled = false;
+            }
+        });
+
+        takeBackBtn.addEventListener('click', () => {
+            activeQuiz = null;
+            activeQuizId = null;
+            showView(viewHome);
+        });
+
+        resultBackBtn.addEventListener('click', () => {
+            activeQuiz = null;
+            activeQuizId = null;
+            showView(viewHome);
+        });
+
+        // ------------------------------------------------------------
+        // Share modal
+        // ------------------------------------------------------------
+        function buildQuizLink(code) {
+            return `${SITE_BASE}/quiz.html?quiz=${encodeURIComponent(code)}`;
+        }
+
+        function openShareModal(quiz) {
+            shareTargetQuiz = quiz;
+            const code = quiz.code || quiz.id;
+            const link = buildQuizLink(code);
+
+            shareCodeDisplay.textContent = code;
+            shareLinkAnchor.textContent = link;
+            shareLinkAnchor.href = link;
+
+            shareDmStatus.textContent = '';
+            shareDmStatus.className = 'field-status';
+
+            shareBackdrop.classList.add('open');
+            sharePanel.classList.add('open');
+        }
+
+        function closeShareModal() {
+            shareBackdrop.classList.remove('open');
+            sharePanel.classList.remove('open');
+            shareTargetQuiz = null;
+        }
+
+        shareCloseBtn.addEventListener('click', closeShareModal);
+        shareBackdrop.addEventListener('click', closeShareModal);
+
+        shareCopyLinkBtn.addEventListener('click', async () => {
+            const link = buildQuizLink(shareTargetQuiz?.code || shareTargetQuiz?.id || '');
+            try {
+                await navigator.clipboard.writeText(link);
+                shareCopyLinkBtn.textContent = 'Copied!';
+                setTimeout(() => { shareCopyLinkBtn.textContent = 'Copy Link'; }, 1400);
+            } catch (e) {
+                shareCopyLinkBtn.textContent = 'Copy failed';
+                setTimeout(() => { shareCopyLinkBtn.textContent = 'Copy Link'; }, 1400);
+            }
+        });
+
+        shareCopyCodeBtn.addEventListener('click', async () => {
+            try {
+                await navigator.clipboard.writeText(shareCodeDisplay.textContent);
+                shareCopyCodeBtn.textContent = 'Copied!';
+                setTimeout(() => { shareCopyCodeBtn.textContent = 'Copy Code'; }, 1400);
+            } catch (e) {
+                shareCopyCodeBtn.textContent = 'Copy failed';
+                setTimeout(() => { shareCopyCodeBtn.textContent = 'Copy Code'; }, 1400);
+            }
+        });
+
+        // ------------------------------------------------------------
+        // Send quiz to friend in DM (ONLY the shareable link)
+        // ------------------------------------------------------------
+        function listenFriends() {
+            if (!currentUsername) return;
+            if (friendsUnsub) friendsUnsub();
+            const friendsRef = collection(db, "users", currentUsername, "friends");
+            friendsUnsub = onSnapshot(friendsRef, (snap) => {
+                friendsMap.clear();
+                snap.forEach(d => {
+                    const data = d.data() || {};
+                    friendsMap.set(keyOf(d.id), {
+                        username: data.username || d.id,
+                        pfp: data.pfp || null,
+                        displayName: data.displayName || data.username || d.id
+                    });
+                });
+            }, (err) => {
+                console.warn("[Quiz] friends listener error:", err);
+            });
+        }
+
+        shareSendDmBtn.addEventListener('click', () => {
+            if (!shareTargetQuiz) return;
+            if (friendsMap.size === 0) {
+                shareDmStatus.textContent = "You don't have any friends to send this to yet.";
+                shareDmStatus.className = 'field-status error';
+                return;
+            }
+            renderDmFriendsList();
+            dmBackdrop.classList.add('open');
+            dmPanel.classList.add('open');
+        });
+
+        function renderDmFriendsList() {
+            dmFriendsList.innerHTML = "";
+            const list = Array.from(friendsMap.values());
+            list.sort((a, b) => resolveDisplayFor(a).localeCompare(resolveDisplayFor(b)));
+
+            list.forEach(f => {
+                const row = document.createElement('div');
+                row.className = 'modal-user-row';
+
+                const avatarWrap = document.createElement('div');
+                avatarWrap.className = 'contact-avatar';
+                const img = document.createElement('img');
+                img.alt = '';
+                const fallback = document.createElement('span');
+                fallback.className = 'contact-avatar-fallback';
+                avatarWrap.appendChild(img);
+                avatarWrap.appendChild(fallback);
+                renderAvatar(img, fallback, f, resolveDisplayFor(f));
+
+                const text = document.createElement('div');
+                text.className = 'contact-text';
+                text.innerHTML = `
+                    <div class="ct-name">${formatUserTag(resolveDisplayFor(f), f.username)}</div>
+                `;
+
+                const sendBtn = document.createElement('button');
+                sendBtn.type = 'button';
+                sendBtn.className = 'btn btn-primary small';
+                sendBtn.textContent = 'Send';
+                sendBtn.addEventListener('click', async () => {
+                    await sendQuizToDm(f.username, sendBtn);
+                });
+
+                row.appendChild(avatarWrap);
+                row.appendChild(text);
+                row.appendChild(sendBtn);
+                dmFriendsList.appendChild(row);
+            });
+        }
+
+        async function sendQuizToDm(friendUsername, btnEl) {
+            if (!shareTargetQuiz || !currentUsername) return;
+
+            const code = shareTargetQuiz.code || shareTargetQuiz.id;
+            const link = buildQuizLink(code);
+
+            const chatId = getChatId(currentUsername, friendUsername);
+            // ONLY the shareable link, nothing else
+            const text = link;
+
+            if (btnEl) {
+                btnEl.disabled = true;
+                btnEl.textContent = 'Sending…';
+            }
+
+            try {
+                const msgsRef = collection(db, "chats", chatId, "messages");
+                await addDoc(msgsRef, {
+                    from: currentUsername,
+                    fromKey: keyOf(currentUsername),
+                    fromDisplay: currentDisplayName || currentUsername,
+                    fromPfp: null,
+                    to: friendUsername,
+                    toKey: keyOf(friendUsername),
+                    text,
+                    quizCode: code,
+                    quizLink: link,
+                    status: 'sent',
+                    createdAt: serverTimestamp()
+                });
+
+                closeDmModal();
+                if (btnEl) {
+                    btnEl.disabled = false;
+                    btnEl.textContent = 'Sent ✓';
+                }
+                shareDmStatus.textContent = `Quiz link sent to @${friendUsername} in DMs!`;
+                shareDmStatus.className = 'field-status success';
+            } catch (err) {
+                console.error("[Quiz] send DM error:", err);
+                if (btnEl) {
+                    btnEl.disabled = false;
+                    btnEl.textContent = 'Send';
+                }
+                shareDmStatus.textContent = "Could not send quiz in DM: " + (err.message || err.code);
+                shareDmStatus.className = 'field-status error';
+            }
+        }
+
+        function closeDmModal() {
+            dmBackdrop.classList.remove('open');
+            dmPanel.classList.remove('open');
+        }
+        dmCloseBtn.addEventListener('click', closeDmModal);
+        dmBackdrop.addEventListener('click', closeDmModal);
+
+        // ------------------------------------------------------------
+        // Quiz Results viewer (owner sees all users + dropdowns)
+        // ------------------------------------------------------------
+        function openResultsModal(quiz) {
+            quizResultsTitle.textContent = `Results · ${quiz.title || 'Untitled Quiz'}`;
+            quizResultsBody.innerHTML = "";
+
+            const results = quiz.results || {};
+            const entries = Object.entries(results);
+
+            if (entries.length === 0) {
+                quizResultsBody.innerHTML = `<div class="empty-list">No one has taken this quiz yet.</div>`;
+            } else {
+                entries.sort((a, b) => {
+                    const ta = a[1].submittedAt?.toMillis ? a[1].submittedAt.toMillis() : 0;
+                    const tb = b[1].submittedAt?.toMillis ? b[1].submittedAt.toMillis() : 0;
+                    return tb - ta;
+                });
+
+                entries.forEach(([id, r]) => {
+                    const pct = r.total ? Math.round((r.score / r.total) * 100) : 0;
+                    const detailsWrap = document.createElement('details');
+                    detailsWrap.className = 'result-dropdown';
+
+                    const summary = document.createElement('summary');
+                    summary.className = 'result-summary';
+                    summary.innerHTML = `
+                        <div class="result-summary-left">
+                            <div class="result-user-tag">${formatUserTag(r.takerDisplay, r.taker)}</div>
+                            <div class="result-time">${formatEST(r.submittedAt)}</div>
+                        </div>
+                        <div class="result-summary-right">
+                            <span class="result-score-badge">${r.score}/${r.total} (${pct}%)</span>
+                            <span class="dropdown-chevron">▾</span>
+                        </div>
+                    `;
+                    detailsWrap.appendChild(summary);
+
+                    const body = document.createElement('div');
+                    body.className = 'result-dropdown-body';
+
+                    const questions = Array.isArray(quiz.questions) ? quiz.questions : [];
+                    const answers = Array.isArray(r.answers) ? r.answers : [];
+
+                    questions.forEach((q, idx) => {
+                        const chosenIdx = answers[idx];
+                        const chosenText = (chosenIdx !== undefined && q.options[chosenIdx] !== undefined)
+                            ? q.options[chosenIdx] : '(no answer)';
+                        const correctText = (q.options[q.correctIndex] !== undefined)
+                            ? q.options[q.correctIndex] : '(none)';
+                        const isCorrect = chosenIdx === q.correctIndex;
+
+                        const row = document.createElement('div');
+                        row.className = 'result-q-row ' + (isCorrect ? 'correct' : 'wrong');
+                        row.innerHTML = `
+                            <div class="result-q-text">${idx + 1}. ${escapeHtml(q.text || '')}</div>
+                            <div class="result-ans-line your ${isCorrect ? 'correct' : 'wrong'}">
+                                <span class="ans-label">Selected:</span>
+                                <span class="ans-val">${escapeHtml(chosenText)} ${isCorrect ? '✓' : '✗'}</span>
+                            </div>
+                            <div class="result-ans-line correct-line">
+                                <span class="ans-label">Correct:</span>
+                                <span class="ans-val">${escapeHtml(correctText)}</span>
+                            </div>
+                        `;
+                        body.appendChild(row);
+                    });
+
+                    detailsWrap.appendChild(body);
+                    quizResultsBody.appendChild(detailsWrap);
+                });
+            }
+
+            quizResultsBackdrop.classList.add('open');
+            quizResultsPanel.classList.add('open');
+        }
+
+        function closeResultsModal() {
+            quizResultsBackdrop.classList.remove('open');
+            quizResultsPanel.classList.remove('open');
+        }
+        quizResultsCloseBtn.addEventListener('click', closeResultsModal);
+        quizResultsBackdrop.addEventListener('click', closeResultsModal);
+
+        // ------------------------------------------------------------
+        // Confirm modal
+        // ------------------------------------------------------------
+        let confirmAction = null;
+        function askConfirm(title, message, onConfirm) {
+            confirmTitle.textContent = title;
+            confirmMessage.textContent = message;
+            confirmAction = onConfirm;
+            confirmBackdrop.classList.add('open');
+            confirmPanel.classList.add('open');
+        }
+        function closeConfirm() {
+            confirmBackdrop.classList.remove('open');
+            confirmPanel.classList.remove('open');
+            confirmAction = null;
+        }
+        confirmCancelBtn.addEventListener('click', closeConfirm);
+        confirmBackdrop.addEventListener('click', closeConfirm);
+        confirmOkBtn.addEventListener('click', () => {
+            const fn = confirmAction;
+            closeConfirm();
+            if (fn) fn();
+        });
+
+        // Home tabs
+        tabMyQuizzes.addEventListener('click', () => {
+            tabMyQuizzes.classList.add('active');
+            tabTakeQuiz.classList.remove('active');
+            tabCreateQuiz.classList.remove('active');
+            showView(viewHome);
+        });
+
+        tabTakeQuiz.addEventListener('click', () => {
+            tabTakeQuiz.classList.add('active');
+            tabMyQuizzes.classList.remove('active');
+            tabCreateQuiz.classList.remove('active');
+            showView(viewHome);
+            takeCodeInput.focus();
+        });
+
+        tabCreateQuiz.addEventListener('click', () => {
+            tabCreateQuiz.classList.add('active');
+            tabMyQuizzes.classList.remove('active');
+            tabTakeQuiz.classList.remove('active');
+            if (createQuestions.length === 0) {
+                createQuestions = [newQuestionObj()];
+                renderCreateQuestions();
+            }
+            if (!loadDraft()) {
+                renderCreateQuestions();
+            }
+            showView(viewCreate);
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                if (quizResultsPanel.classList.contains('open')) closeResultsModal();
+                else if (dmPanel.classList.contains('open')) closeDmModal();
+                else if (sharePanel.classList.contains('open')) closeShareModal();
+                else if (confirmPanel.classList.contains('open')) closeConfirm();
+            }
+        });
+
+        // ------------------------------------------------------------
+        // Auth init
+        // ------------------------------------------------------------
+        onAuthStateChanged(auth, async (user) => {
+            if (!user) {
+                window.location.href = '/index.html';
+                return;
+            }
+
+            currentUser = user;
+
+            try {
+                const { username, data } = await resolveMyUsername(user);
+                currentUsername = username;
+                currentDisplayName = user.displayName || data.displayName || username;
+
+                loadingScreen.classList.add('hidden');
+                quizRoot.classList.remove('hidden');
+
+                loadTabs();
+                listenMyQuizzes();
+                listenFriends();
+
+                const hadDraft = loadDraft();
+                if (!hadDraft) {
+                    createQuestions = [newQuestionObj()];
+                    renderCreateQuestions();
+                }
+
+                const params = new URLSearchParams(window.location.search);
+                const quizCode = params.get('quiz');
+                if (quizCode) {
+                    const found = await findQuizByCode(quizCode);
+                    if (found) {
+                        startTakingQuiz(found);
+                    } else {
+                        showError("Quiz link is invalid or the quiz no longer exists.");
+                        showView(viewHome);
+                    }
+                } else {
+                    showView(viewHome);
+                }
+
+            } catch (error) {
+                console.error("[Quiz] init error:", error);
+                currentUsername = user.email ? user.email.split('@')[0] : "User";
+                currentDisplayName = user.displayName || currentUsername;
+                showError("Error loading quizzes: " + (error.message || error.code));
+                loadingScreen.classList.add('hidden');
+                quizRoot.classList.remove('hidden');
+                loadTabs();
+                listenMyQuizzes();
+                listenFriends();
+                showView(viewHome);
+            }
+        });
+
+        logoutBtn.addEventListener('click', async () => {
+            logoutBtn.disabled = true;
+            logoutBtn.textContent = "Signing out…";
+            try {
+                await signOut(auth);
+                window.location.href = '/index.html';
+            } catch (error) {
+                logoutBtn.disabled = false;
+                logoutBtn.textContent = "Sign Out";
+            }
+        });
+
+        // ------------------------------------------------------------
+        // Sidebar
+        // ------------------------------------------------------------
+        const sidebar = document.getElementById('sidebar');
+        const sidebarOverlay = document.getElementById('sidebar-overlay');
+        const hamburgerBtn = document.getElementById('hamburger-btn');
+        const MOBILE_BREAKPOINT = 860;
+
+        function isMobile() { return window.innerWidth <= MOBILE_BREAKPOINT; }
+        function setSidebar(open) {
+            if (open) {
+                sidebar.classList.add('open');
+                if (isMobile()) sidebarOverlay.classList.add('active');
+            } else {
+                sidebar.classList.remove('open');
+                sidebarOverlay.classList.remove('active');
+            }
+        }
+        function applyInitialSidebarState() { setSidebar(!isMobile()); }
+        applyInitialSidebarState();
+
+        hamburgerBtn.addEventListener('click', () => {
+            setSidebar(!sidebar.classList.contains('open'));
+        });
+        sidebarOverlay.addEventListener('click', () => setSidebar(false));
+
+        let lastIsMobile = isMobile();
+        window.addEventListener('resize', () => {
+            const nowMobile = isMobile();
+            if (nowMobile !== lastIsMobile) {
+                lastIsMobile = nowMobile;
+                applyInitialSidebarState();
+            }
+        });
+    </script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+        * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+        :root {
+            --bg-deep: #06070b;
+            --bg-panel: rgba(18, 19, 26, 0.86);
+            --bg-panel-2: rgba(24, 26, 36, 0.72);
+            --border-subtle: rgba(255, 255, 255, 0.08);
+            --border-hover: rgba(108, 140, 255, 0.28);
+            --text-primary: #f0f2f8;
+            --text-secondary: #8a8fa3;
+            --accent: #6c8cff;
+            --accent-2: #9b6cff;
+            --accent-glow: rgba(108, 140, 255, 0.25);
+            --danger: #ff5c6c;
+            --success: #4ade80;
+        }
+
+        html, body { width: 100%; height: 100%; overflow: hidden; }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg-deep);
+            color: var(--text-primary);
+            -webkit-font-smoothing: antialiased;
+            position: relative;
+        }
+
+        .stars, .stars-2 { position: fixed; inset: 0; z-index: 0; pointer-events: none; background-repeat: repeat; }
+        .stars {
+            background-image:
+                radial-gradient(1px 1px at 20px 30px, rgba(255,255,255,0.6), transparent),
+                radial-gradient(1px 1px at 80px 120px, rgba(255,255,255,0.4), transparent),
+                radial-gradient(1.5px 1.5px at 160px 60px, rgba(180,200,255,0.5), transparent),
+                radial-gradient(1px 1px at 240px 200px, rgba(255,255,255,0.35), transparent),
+                radial-gradient(1px 1px at 320px 90px, rgba(255,255,255,0.5), transparent),
+                radial-gradient(1.5px 1.5px at 400px 180px, rgba(200,180,255,0.45), transparent);
+            background-size: 480px 280px; opacity: 0.7;
+            animation: twinkle 6s ease-in-out infinite alternate;
+        }
+        .stars-2 {
+            background-image:
+                radial-gradient(1px 1px at 60px 160px, rgba(255,255,255,0.35), transparent),
+                radial-gradient(1px 1px at 140px 40px, rgba(255,255,255,0.5), transparent),
+                radial-gradient(1.5px 1.5px at 280px 240px, rgba(150,180,255,0.4), transparent),
+                radial-gradient(1px 1px at 360px 120px, rgba(255,255,255,0.3), transparent);
+            background-size: 440px 320px; opacity: 0.5;
+            animation: twinkle 9s ease-in-out infinite alternate-reverse;
+        }
+        @keyframes twinkle { 0% { opacity: 0.35; } 100% { opacity: 0.75; } }
+
+        .orb {
+            position: fixed; border-radius: 50%; filter: blur(90px); opacity: 0.55;
+            pointer-events: none; z-index: 0;
+            animation: float 18s ease-in-out infinite alternate;
+        }
+        .orb-1 { width: 420px; height: 420px; background: radial-gradient(circle, #6c8cff, transparent 70%); top: -120px; left: -120px; animation-duration: 16s; }
+        .orb-2 { width: 380px; height: 380px; background: radial-gradient(circle, #9b6cff, transparent 70%); bottom: -100px; right: -100px; animation-duration: 20s; animation-delay: -4s; opacity: 0.4; }
+        .orb-3 { width: 260px; height: 260px; background: radial-gradient(circle, #4ade80, transparent 70%); top: 50%; left: 60%; opacity: 0.16; animation-duration: 24s; animation-delay: -8s; }
+        @keyframes float {
+            0% { transform: translate(0, 0) scale(1); }
+            50% { transform: translate(40px, -30px) scale(1.08); }
+            100% { transform: translate(-30px, 40px) scale(0.96); }
+        }
+
+        .grid-overlay {
+            position: fixed; inset: 0;
+            background-image:
+                linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+            background-size: 48px 48px;
+            mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, black, transparent 100%);
+            -webkit-mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, black, transparent 100%);
+            pointer-events: none; z-index: 0;
+        }
+
+        .ring {
+            position: fixed;
+            width: min(560px, 150vmin); height: min(560px, 150vmin);
+            border-radius: 50%;
+            border: 1px solid rgba(108, 140, 255, 0.08);
+            box-shadow: 0 0 60px rgba(108, 140, 255, 0.06), inset 0 0 60px rgba(108, 140, 255, 0.04);
+            top: 50%; left: 50%; transform: translate(-50%, -50%);
+            z-index: 0; pointer-events: none;
+            animation: ringSpin 40s linear infinite;
+        }
+        .ring::before {
+            content: ''; position: absolute; top: -3px; left: 50%;
+            width: 6px; height: 6px; border-radius: 50%;
+            background: var(--accent); box-shadow: 0 0 14px var(--accent);
+            transform: translateX(-50%);
+        }
+        .ring-2 {
+            width: min(720px, 190vmin); height: min(720px, 190vmin);
+            border-color: rgba(155, 108, 255, 0.05);
+            animation-duration: 60s; animation-direction: reverse;
+        }
+        .ring-2::before { background: var(--accent-2); box-shadow: 0 0 14px var(--accent-2); }
+        @keyframes ringSpin { to { transform: translate(-50%, -50%) rotate(360deg); } }
+
+        .particle {
+            position: fixed; width: 3px; height: 3px; border-radius: 50%;
+            background: rgba(108, 140, 255, 0.5);
+            pointer-events: none; z-index: 0;
+            animation: rise linear infinite;
+        }
+        .particle:nth-child(1) { left: 12%; bottom: -10px; animation-duration: 14s; animation-delay: 0s; }
+        .particle:nth-child(2) { left: 28%; bottom: -10px; animation-duration: 18s; animation-delay: -3s; background: rgba(155, 108, 255, 0.4); }
+        .particle:nth-child(3) { left: 47%; bottom: -10px; animation-duration: 16s; animation-delay: -6s; }
+        .particle:nth-child(4) { left: 68%; bottom: -10px; animation-duration: 20s; animation-delay: -2s; background: rgba(74, 222, 128, 0.35); }
+        .particle:nth-child(5) { left: 85%; bottom: -10px; animation-duration: 15s; animation-delay: -8s; }
+        .particle:nth-child(6) { left: 55%; bottom: -10px; animation-duration: 22s; animation-delay: -12s; background: rgba(255, 255, 255, 0.25); }
+        @keyframes rise {
+            0% { transform: translateY(0) translateX(0); opacity: 0; }
+            10% { opacity: 1; }
+            90% { opacity: 1; }
+            100% { transform: translateY(-105vh) translateX(30px); opacity: 0; }
+        }
+
+        .hidden { display: none !important; }
+
+        .user-handle {
+            color: var(--text-secondary);
+            font-weight: 400;
+            font-size: 0.88em;
+        }
+
+        .app-shell {
+            display: flex;
+            width: 100%;
+            height: 100dvh;
+            height: 100vh;
+            position: relative;
+            z-index: 2;
+            overflow: hidden;
+        }
+
+        .sidebar {
+            width: 240px;
+            flex-shrink: 0;
+            background: var(--bg-panel);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border-right: 1px solid var(--border-subtle);
+            padding: 24px 14px;
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            overflow-y: auto;
+            transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+            z-index: 40;
+        }
+        .sidebar.open { transform: translateX(0); }
+
+        .sidebar-header {
+            display: flex; align-items: center; gap: 10px;
+            padding: 0 8px 20px;
+            border-bottom: 1px solid var(--border-subtle);
+            margin-bottom: 16px;
+        }
+        .brand-mark {
+            width: 40px; height: 40px; border-radius: 10px;
+            background: rgba(255,255,255,0.06);
+            display: flex; align-items: center; justify-content: center;
+            font-weight: 700; font-size: 0.85rem; color: white;
+            box-shadow: 0 6px 16px rgba(108, 140, 255, 0.25);
+            flex-shrink: 0; overflow: hidden;
+        }
+        .brand-mark img { width: 100%; height: 100%; object-fit: cover; }
+        .sidebar-header h1 { font-size: 0.95rem; font-weight: 600; letter-spacing: -0.01em; }
+        .sidebar-header p { font-size: 0.66rem; color: var(--text-secondary); margin-top: 1px; }
+
+        .nav-label {
+            font-size: 0.62rem; font-weight: 600; letter-spacing: 0.1em;
+            text-transform: uppercase; color: #5a5e73;
+            padding: 8px 10px 6px;
+        }
+        .nav-list { list-style: none; display: flex; flex-direction: column; gap: 4px; }
+        .nav-link {
+            display: flex; align-items: center; gap: 10px;
+            padding: 11px 12px; border-radius: 11px;
+            color: var(--text-secondary); font-size: 0.85rem; font-weight: 500;
+            text-decoration: none;
+            transition: background 0.18s, color 0.18s, border-color 0.18s;
+            border: 1px solid transparent; position: relative;
+        }
+        .nav-dot {
+            width: 7px; height: 7px; border-radius: 50%;
+            background: #4a4e63; flex-shrink: 0;
+            transition: background 0.2s, box-shadow 0.2s;
+        }
+        .nav-link:hover { background: rgba(255, 255, 255, 0.05); color: var(--text-primary); }
+        .nav-link:hover .nav-dot { background: #8a8fa3; }
+        .nav-link.active {
+            background: linear-gradient(135deg, rgba(108, 140, 255, 0.16), rgba(155, 108, 255, 0.1));
+            color: #c7d2ff;
+            border-color: rgba(108, 140, 255, 0.3);
+            box-shadow: 0 4px 14px rgba(108, 140, 255, 0.12);
+        }
+        .nav-link.active .nav-dot {
+            background: var(--accent);
+            box-shadow: 0 0 10px var(--accent), 0 0 4px var(--accent);
+        }
+
+        .sidebar-footer { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
+        .logout-btn {
+            width: 100%; padding: 11px 14px;
+            background: rgba(255, 92, 108, 0.1);
+            border: 1px solid rgba(255, 92, 108, 0.25);
+            border-radius: 11px; color: #ff8a95;
+            font-size: 0.82rem; font-weight: 600; font-family: inherit;
+            cursor: pointer; transition: background 0.2s, border-color 0.2s, transform 0.1s;
+            touch-action: manipulation;
+        }
+        .logout-btn:hover:not(:disabled) { background: rgba(255, 92, 108, 0.18); border-color: rgba(255, 92, 108, 0.45); }
+        .logout-btn:active:not(:disabled) { transform: scale(0.98); }
+        .logout-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+        .sidebar-overlay {
+            position: fixed; inset: 0;
+            background: rgba(0, 0, 0, 0.55);
+            backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+            opacity: 0; pointer-events: none;
+            transition: opacity 0.28s ease; z-index: 35;
+        }
+        .sidebar-overlay.active { opacity: 1; pointer-events: auto; }
+
+        .main {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            overflow: hidden;
+        }
+
+        .topbar {
+            flex-shrink: 0;
+            display: flex; align-items: center; justify-content: space-between; gap: 12px;
+            padding: 14px 22px;
+            border-bottom: 1px solid var(--border-subtle);
+            background: rgba(10, 11, 16, 0.6);
+            backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+            z-index: 20;
+        }
+        .topbar-left { display: flex; align-items: center; gap: 10px; }
+        .hamburger-btn {
+            width: 40px; height: 40px; border-radius: 10px;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border-subtle);
+            display: none; align-items: center; justify-content: center;
+            cursor: pointer; color: var(--text-primary); font-size: 1.1rem;
+            transition: background 0.2s, border-color 0.2s;
+            touch-action: manipulation; flex-shrink: 0;
+        }
+        .hamburger-btn:hover { background: rgba(255, 255, 255, 0.09); }
+        .topbar-title { font-size: 1rem; font-weight: 600; letter-spacing: -0.01em; }
+        .topbar-right { display: flex; align-items: center; gap: 10px; }
+
+        .pill {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 7px 12px;
+            background: rgba(74, 222, 128, 0.08);
+            border: 1px solid rgba(74, 222, 128, 0.22);
+            border-radius: 999px;
+            font-size: 0.72rem; font-weight: 600; color: #86efac;
+            letter-spacing: 0.02em;
+        }
+        .pill .dot {
+            width: 6px; height: 6px; border-radius: 50%;
+            background: var(--success); box-shadow: 0 0 8px var(--success);
+            animation: pulse 2s ease-in-out infinite;
+        }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+        .error-banner {
+            margin: 10px 16px 0;
+            padding: 10px 14px;
+            border-radius: 12px;
+            background: rgba(255, 92, 108, 0.12);
+            border: 1px solid rgba(255, 92, 108, 0.35);
+            color: #ff8a95;
+            font-size: 0.78rem;
+            font-weight: 500;
+            line-height: 1.4;
+        }
+
+        .content {
+            flex: 1;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior: contain;
+            padding: 24px 28px 32px;
+        }
+        .content-inner {
+            max-width: 840px;
+            width: 100%;
+            margin: 0 auto;
+        }
+
+        .card {
+            background: var(--bg-panel);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border-radius: 20px;
+            box-shadow:
+                0 0 0 1px var(--border-subtle),
+                0 20px 50px rgba(0, 0, 0, 0.55),
+                inset 0 1px 0 rgba(255, 255, 255, 0.04);
+            position: relative;
+            overflow: hidden;
+        }
+        .card::before {
+            content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(108, 140, 255, 0.55), transparent);
+        }
+
+        .section-head {
+            display: flex; align-items: center; justify-content: space-between;
+            margin: 20px 4px 12px;
+        }
+        .section-head:first-child { margin-top: 0; }
+        .section-head h3 {
+            font-size: 0.78rem; font-weight: 600; letter-spacing: 0.08em;
+            text-transform: uppercase; color: var(--text-secondary);
+            display: flex; align-items: center; gap: 8px;
+        }
+        .section-head h3::before {
+            content: ''; width: 3px; height: 14px; border-radius: 2px;
+            background: linear-gradient(180deg, var(--accent), var(--accent-2));
+        }
+        .draft-badge {
+            font-size: 0.66rem; font-weight: 600; letter-spacing: 0.05em;
+            text-transform: uppercase;
+            padding: 3px 8px; border-radius: 999px;
+            background: rgba(255, 179, 71, 0.14);
+            border: 1px solid rgba(255, 179, 71, 0.35);
+            color: #ffc670;
+            margin-left: 8px;
+        }
+
+        .home-tabs {
+            display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap;
+        }
+        .home-tab {
+            padding: 10px 16px; border-radius: 12px;
+            background: var(--bg-panel-2);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-secondary);
+            font-size: 0.84rem; font-weight: 600; font-family: inherit;
+            cursor: pointer;
+            transition: background 0.18s, border-color 0.18s, color 0.18s;
+            touch-action: manipulation;
+        }
+        .home-tab:hover { background: rgba(255,255,255,0.06); color: var(--text-primary); }
+        .home-tab.active {
+            background: linear-gradient(135deg, rgba(108, 140, 255, 0.2), rgba(155, 108, 255, 0.14));
+            border-color: rgba(108, 140, 255, 0.35);
+            color: #c7d2ff;
+        }
+
+        .take-code-card {
+            padding: 20px;
+            margin-bottom: 20px;
+        }
+        .take-code-row {
+            display: flex; gap: 10px; align-items: center;
+        }
+        .take-code-row input {
+            flex: 1;
+            padding: 12px 14px;
+            background: var(--bg-panel-2);
+            border: 1.5px solid var(--border-subtle);
+            border-radius: 12px;
+            color: var(--text-primary);
+            font-size: 16px;
+            font-family: inherit;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            outline: none;
+        }
+        .take-code-row input:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 4px var(--accent-glow);
+        }
+
+        .btn {
+            padding: 10px 16px; border-radius: 11px;
+            font-size: 0.82rem; font-weight: 600; font-family: inherit;
+            cursor: pointer; transition: all 0.2s;
+            touch-action: manipulation; border: 1px solid transparent;
+            min-height: 42px;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, var(--accent), var(--accent-2));
+            color: white; box-shadow: 0 6px 18px rgba(108, 140, 255, 0.25);
+        }
+        .btn-primary:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 8px 24px rgba(108, 140, 255, 0.35); }
+        .btn-secondary {
+            background: rgba(255, 255, 255, 0.05);
+            border-color: var(--border-subtle);
+            color: var(--text-primary);
+        }
+        .btn-secondary:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); border-color: var(--border-hover); }
+        .btn.small { padding: 7px 12px; font-size: 0.74rem; min-height: 34px; }
+        .btn.danger {
+            background: rgba(255, 92, 108, 0.12);
+            border-color: rgba(255, 92, 108, 0.3);
+            color: #ff8a95;
+        }
+        .btn.danger:hover { background: rgba(255, 92, 108, 0.2); }
+
+        .empty-list {
+            color: var(--text-secondary); font-size: 0.84rem;
+            text-align: center; padding: 28px 14px; line-height: 1.5;
+        }
+
+        .quiz-card {
+            background: var(--bg-panel-2);
+            border: 1px solid var(--border-subtle);
+            border-radius: 16px;
+            padding: 16px 18px;
+            margin-bottom: 10px;
+            transition: border-color 0.2s, background 0.2s;
+        }
+        .quiz-card:hover {
+            border-color: var(--border-hover);
+            background: rgba(30, 32, 48, 0.85);
+        }
+        .quiz-card-top {
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+            margin-bottom: 6px;
+        }
+        .quiz-card-title { font-size: 0.98rem; font-weight: 600; }
+        .quiz-code-badge {
+            font-size: 0.7rem; font-weight: 600; letter-spacing: 0.06em;
+            padding: 4px 9px; border-radius: 999px;
+            background: rgba(108, 140, 255, 0.12);
+            border: 1px solid rgba(108, 140, 255, 0.25);
+            color: #93aaff;
+            flex-shrink: 0;
+        }
+        .quiz-card-meta {
+            font-size: 0.74rem; color: var(--text-secondary);
+            margin-bottom: 12px;
+        }
+        .quiz-card-actions {
+            display: flex; gap: 8px; flex-wrap: wrap;
+        }
+
+        .create-card { padding: 20px; }
+        .create-header-row {
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+            margin-bottom: 16px;
+            flex-wrap: wrap;
+        }
+        .create-header-row h3 {
+            font-size: 0.95rem; font-weight: 600;
+            display: flex; align-items: center;
+        }
+        .create-top {
+            display: flex; flex-direction: column; gap: 10px;
+            margin-bottom: 16px;
+        }
+        .create-top label, .q-builder-header {
+            font-size: 0.72rem; font-weight: 600; letter-spacing: 0.05em;
+            text-transform: uppercase; color: var(--text-secondary);
+        }
+        .create-top input, .q-input, .q-option-row input[type="text"] {
+            width: 100%;
+            padding: 12px 14px;
+            background: var(--bg-panel-2);
+            border: 1.5px solid var(--border-subtle);
+            border-radius: 11px;
+            color: var(--text-primary);
+            font-size: 16px; font-family: inherit;
+            outline: none;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .create-top input:focus, .q-input:focus, .q-option-row input[type="text"]:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 4px var(--accent-glow);
+        }
+
+        .q-builder-block {
+            background: var(--bg-panel-2);
+            border: 1px solid var(--border-subtle);
+            border-radius: 16px;
+            padding: 16px;
+            margin-bottom: 14px;
+        }
+        .q-builder-header {
+            display: flex; align-items: center; justify-content: space-between;
+            margin-bottom: 10px;
+        }
+        .q-input { margin-bottom: 12px; }
+        .q-options-wrap { display: flex; flex-direction: column; gap: 8px; }
+        .q-option-row {
+            display: flex; align-items: center; gap: 10px;
+        }
+        .q-option-row input[type="radio"] {
+            width: 20px; height: 20px; accent-color: var(--accent);
+            cursor: pointer; flex-shrink: 0;
+        }
+        .q-option-row input[type="text"] { flex: 1; padding: 10px 12px; min-height: 42px; }
+        .q-opt-del {
+            width: 34px; height: 34px; border-radius: 9px;
+            background: rgba(255, 92, 108, 0.1);
+            border: 1px solid rgba(255, 92, 108, 0.25);
+            color: #ff8a95; font-size: 0.8rem; cursor: pointer;
+            flex-shrink: 0;
+        }
+        .q-opt-del:hover { background: rgba(255, 92, 108, 0.2); }
+
+        .create-footer {
+            display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+            margin-top: 8px;
+        }
+        .field-status {
+            font-size: 0.8rem; margin-top: 10px; min-height: 18px;
+            font-weight: 500; color: var(--text-secondary);
+        }
+        .field-status.success { color: var(--success); }
+        .field-status.error { color: var(--danger); }
+
+        .take-card { padding: 22px; }
+        .take-header { margin-bottom: 18px; }
+        .take-header h2 { font-size: 1.25rem; font-weight: 600; margin-bottom: 4px; }
+        .take-header p { font-size: 0.8rem; color: var(--text-secondary); }
+        .q-take-block {
+            background: var(--bg-panel-2);
+            border: 1px solid var(--border-subtle);
+            border-radius: 16px;
+            padding: 16px;
+            margin-bottom: 14px;
+        }
+        .q-take-title {
+            font-size: 0.92rem; font-weight: 600; margin-bottom: 12px;
+            line-height: 1.4;
+        }
+        .q-take-options { display: flex; flex-direction: column; gap: 8px; }
+        .q-take-option {
+            display: flex; align-items: center; gap: 10px;
+            padding: 10px 12px; border-radius: 11px;
+            background: rgba(255,255,255,0.03);
+            border: 1px solid var(--border-subtle);
+            cursor: pointer;
+            font-size: 0.86rem;
+            transition: background 0.15s, border-color 0.15s;
+        }
+        .q-take-option:hover { background: rgba(255,255,255,0.06); border-color: var(--border-hover); }
+        .q-take-option input[type="radio"] {
+            width: 18px; height: 18px; accent-color: var(--accent); flex-shrink: 0;
+        }
+        .take-actions {
+            display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap;
+        }
+
+        .result-card { padding: 28px 24px; text-align: center; }
+        .result-title { font-size: 1.2rem; font-weight: 600; margin-bottom: 6px; }
+        .result-score {
+            font-size: 2.6rem; font-weight: 700;
+            background: linear-gradient(135deg, var(--accent), var(--accent-2));
+            -webkit-background-clip: text; background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin: 14px 0 20px;
+        }
+        .result-details { text-align: left; max-width: 460px; margin: 0 auto 22px; }
+        .summary-row {
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 12px; padding: 10px 0; font-size: 0.84rem;
+        }
+        .summary-row + .summary-row { border-top: 1px solid rgba(255,255,255,0.05); }
+        .summary-row span { color: var(--text-secondary); font-weight: 500; }
+        .summary-row b { color: var(--text-primary); font-weight: 600; text-align: right; }
+
+        .result-breakdown {
+            text-align: left;
+            max-width: 560px;
+            margin: 0 auto 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .breakdown-item {
+            background: var(--bg-panel-2);
+            border: 1px solid var(--border-subtle);
+            border-radius: 14px;
+            padding: 12px 14px;
+        }
+        .breakdown-item.correct { border-color: rgba(74, 222, 128, 0.25); }
+        .breakdown-item.wrong { border-color: rgba(255, 92, 108, 0.25); }
+        .breakdown-q {
+            font-size: 0.84rem; font-weight: 600; margin-bottom: 8px;
+        }
+        .breakdown-line {
+            display: flex; gap: 6px; font-size: 0.78rem; margin-top: 4px;
+        }
+        .line-label { color: var(--text-secondary); flex-shrink: 0; }
+        .line-value { font-weight: 500; }
+        .breakdown-line.correct .line-value { color: #7ddfb0; }
+        .breakdown-line.wrong .line-value { color: #ff8a95; }
+        .breakdown-line.correct-line .line-value { color: #7ddfb0; }
+
+        .modal-backdrop {
+            position: fixed; inset: 0;
+            background: rgba(0, 0, 0, 0.65);
+            backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
+            opacity: 0; pointer-events: none;
+            transition: opacity 0.25s ease; z-index: 100;
+        }
+        .modal-backdrop.open { opacity: 1; pointer-events: auto; }
+
+        .modal-panel {
+            position: fixed; top: 50%; left: 50%;
+            width: min(480px, calc(100vw - 32px));
+            max-height: min(84dvh, 740px);
+            background: rgba(20, 21, 30, 0.96);
+            backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+            border-radius: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 0 30px 80px rgba(0, 0, 0, 0.8);
+            z-index: 101;
+            display: flex; flex-direction: column; overflow: hidden;
+            transform: translate(-50%, -46%) scale(0.94);
+            opacity: 0; pointer-events: none;
+            transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
+        }
+        .modal-panel.open { transform: translate(-50%, -50%) scale(1); opacity: 1; pointer-events: auto; }
+
+        .modal-header {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 18px 18px 14px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .modal-header h3 { font-size: 1rem; font-weight: 600; }
+        .modal-close-btn {
+            width: 32px; height: 32px; border-radius: 9px;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-secondary); font-size: 1rem; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .modal-close-btn:hover { background: rgba(255, 92, 108, 0.15); color: #ff8a95; }
+
+        .modal-body { padding: 16px 18px 20px; overflow-y: auto; }
+
+        .share-block { margin-bottom: 16px; }
+        .share-block label {
+            display: block; font-size: 0.72rem; font-weight: 600;
+            letter-spacing: 0.05em; text-transform: uppercase;
+            color: var(--text-secondary); margin-bottom: 7px;
+        }
+        .share-code-box {
+            font-size: 1.5rem; font-weight: 700; letter-spacing: 0.14em;
+            text-align: center; padding: 14px;
+            background: var(--bg-panel-2);
+            border: 1.5px solid rgba(108, 140, 255, 0.3);
+            border-radius: 14px;
+            color: #c7d2ff;
+            margin-bottom: 8px;
+        }
+        .share-link-box {
+            padding: 10px 12px;
+            background: var(--bg-panel-2);
+            border: 1.5px solid var(--border-subtle);
+            border-radius: 10px;
+            margin-bottom: 8px;
+            word-break: break-all;
+        }
+        .share-link-anchor {
+            color: #93aaff;
+            font-size: 0.8rem;
+            text-decoration: underline;
+            cursor: pointer;
+        }
+        .share-actions {
+            display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px;
+        }
+
+        .modal-user-row {
+            display: flex; align-items: center; gap: 10px;
+            padding: 10px 12px; border-radius: 12px;
+            border: 1px solid var(--border-subtle);
+            background: var(--bg-panel-2);
+            margin-bottom: 8px;
+        }
+        .contact-avatar {
+            width: 38px; height: 38px; border-radius: 11px;
+            background: linear-gradient(135deg, var(--accent), var(--accent-2));
+            overflow: hidden; position: relative; flex-shrink: 0;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .contact-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .contact-avatar-fallback {
+            position: absolute; inset: 0;
+            display: none; align-items: center; justify-content: center;
+            font-weight: 700; font-size: 0.9rem; color: white;
+        }
+        .contact-text { flex: 1; min-width: 0; }
+        .ct-name {
+            font-size: 0.86rem; font-weight: 600; color: var(--text-primary);
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+
+        .result-dropdown {
+            background: var(--bg-panel-2);
+            border: 1px solid var(--border-subtle);
+            border-radius: 14px;
+            margin-bottom: 10px;
+            overflow: hidden;
+        }
+        .result-summary {
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+            padding: 12px 14px;
+            cursor: pointer;
+            list-style: none;
+            transition: background 0.15s;
+        }
+        .result-summary::-webkit-details-marker { display: none; }
+        .result-summary:hover { background: rgba(255,255,255,0.04); }
+        .result-summary-left { min-width: 0; }
+        .result-user-tag { font-size: 0.86rem; font-weight: 600; }
+        .result-time { font-size: 0.68rem; color: var(--text-secondary); margin-top: 2px; }
+        .result-summary-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+        .result-score-badge {
+            font-size: 0.76rem; font-weight: 700;
+            padding: 4px 9px; border-radius: 999px;
+            background: rgba(108, 140, 255, 0.14);
+            border: 1px solid rgba(108, 140, 255, 0.28);
+            color: #a9baff;
+        }
+        .dropdown-chevron {
+            color: var(--text-secondary);
+            font-size: 0.8rem;
+            transition: transform 0.2s;
+        }
+        .result-dropdown[open] .dropdown-chevron {
+            transform: rotate(180deg);
+        }
+        .result-dropdown-body {
+            border-top: 1px solid rgba(255,255,255,0.05);
+            padding: 12px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .result-q-row {
+            font-size: 0.78rem;
+            line-height: 1.4;
+            padding: 8px 10px;
+            border-radius: 10px;
+            background: rgba(255,255,255,0.025);
+            border: 1px solid rgba(255,255,255,0.04);
+        }
+        .result-q-row.correct { border-color: rgba(74, 222, 128, 0.2); }
+        .result-q-row.wrong { border-color: rgba(255, 92, 108, 0.2); }
+        .result-q-text {
+            font-weight: 600;
+            color: var(--text-primary);
+            margin-bottom: 5px;
+        }
+        .result-ans-line {
+            display: flex; gap: 6px; margin-top: 3px;
+        }
+        .ans-label { color: var(--text-secondary); flex-shrink: 0; }
+        .ans-val { font-weight: 500; }
+        .result-ans-line.your.correct .ans-val { color: #7ddfb0; }
+        .result-ans-line.your.wrong .ans-val { color: #ff8a95; }
+        .result-ans-line.correct-line .ans-val { color: #7ddfb0; }
+
+        .confirm-panel { width: min(360px, calc(100vw - 32px)); max-height: none; }
+        .confirm-body { padding: 18px; }
+        .confirm-message { font-size: 0.84rem; color: var(--text-secondary); line-height: 1.5; margin-bottom: 18px; }
+        .confirm-actions { display: flex; gap: 10px; }
+        .confirm-actions .btn { flex: 1; }
+
+        #loading-screen {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            gap: 16px; min-height: 100vh; color: var(--text-secondary); font-size: 0.9rem;
+            position: relative; z-index: 2;
+        }
+        #loading-screen .spinner {
+            width: 26px; height: 26px;
+            border: 2px solid rgba(108, 140, 255, 0.2);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        @media (max-width: 860px) {
+            .sidebar {
+                position: fixed; left: 0; top: 0; bottom: 0;
+                height: 100dvh; height: 100vh;
+                transform: translateX(-100%);
+                box-shadow: 20px 0 60px rgba(0, 0, 0, 0.6);
+            }
+            .sidebar.open { transform: translateX(0); }
+            .hamburger-btn { display: flex; }
+            .topbar { padding: 12px 16px; }
+            .pill { display: none; }
+            .content { padding: 16px 14px 28px; }
+        }
+
+        @media (max-width: 520px) {
+            .content { padding: 12px 10px 24px; }
+            .card { border-radius: 16px; }
+            .create-card, .take-card, .take-code-card { padding: 16px 14px; }
+            .result-card { padding: 22px 16px; }
+            .quiz-card { padding: 14px; }
+            .btn { padding: 9px 13px; font-size: 0.78rem; min-height: 40px; }
+            .btn.small { padding: 6px 10px; font-size: 0.72rem; min-height: 32px; }
+            .take-code-row { flex-direction: column; align-items: stretch; }
+            .take-code-row .btn { width: 100%; }
+            .topbar-title { font-size: 0.9rem; }
+            .hamburger-btn { width: 38px; height: 38px; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .stars, .stars-2, .orb, .ring, .particle, .status-dot,
+            .card, .pill .dot, .sidebar, .modal-panel, .modal-backdrop {
+                animation: none !important; transition: none !important;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="stars"></div>
+    <div class="stars-2"></div>
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+    <div class="grid-overlay"></div>
+    <div class="ring"></div>
+    <div class="ring ring-2"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+
+    <div id="loading-screen">
+        <div class="spinner"></div>
+        <span>Loading quizzes…</span>
+    </div>
+
+    <div id="quiz-root" class="hidden">
+        <div class="app-shell">
+            <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+            <aside id="sidebar" class="sidebar open">
+                <div class="sidebar-header">
+                    <div class="brand-mark" id="sidebar-brand"></div>
+                    <div>
+                        <h1>Apollo Missions</h1>
+                        <p>Control Center</p>
+                    </div>
+                </div>
+
+                <div class="nav-label">Navigation</div>
+                <ul class="nav-list" id="nav-list"></ul>
+
+                <div class="sidebar-footer">
+                    <button id="logout-btn" class="logout-btn">Sign Out</button>
+                </div>
+            </aside>
+
+            <div class="main">
+                <header class="topbar">
+                    <div class="topbar-left">
+                        <button id="hamburger-btn" class="hamburger-btn" aria-label="Toggle menu">☰</button>
+                        <div class="topbar-title">Quiz</div>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="pill"><span class="dot"></span> Online</span>
+                    </div>
+                </header>
+
+                <div id="error-banner" class="error-banner hidden"></div>
+
+                <main class="content">
+                    <div class="content-inner">
+
+                        <!-- HOME VIEW -->
+                        <div id="view-home">
+                            <div class="home-tabs">
+                                <button type="button" id="tab-my-quizzes" class="home-tab active">My Quizzes</button>
+                                <button type="button" id="tab-take-quiz" class="home-tab">Take a Quiz</button>
+                                <button type="button" id="tab-create-quiz" class="home-tab">+ Create Quiz</button>
+                            </div>
+
+                            <div class="card take-code-card">
+                                <div class="section-head" style="margin-top:0;">
+                                    <h3>Enter Quiz Code</h3>
+                                </div>
+                                <div class="take-code-row">
+                                    <input type="text" id="take-code-input" placeholder="Enter 6-character code…" maxlength="12" autocomplete="off">
+                                    <button type="button" id="take-code-btn" class="btn btn-primary">Start Quiz</button>
+                                </div>
+                                <div id="take-status" class="field-status"></div>
+                            </div>
+
+                            <div class="section-head">
+                                <h3>My Saved Quizzes</h3>
+                            </div>
+                            <div id="my-quizzes-list"></div>
+                        </div>
+
+                        <!-- CREATE VIEW -->
+                        <div id="view-create" class="hidden">
+                            <div class="card create-card">
+                                <div class="create-header-row">
+                                    <h3>
+                                        Create a Quiz
+                                        <span id="draft-badge" class="draft-badge hidden">Draft saved</span>
+                                    </h3>
+                                    <button type="button" id="create-back-btn" class="btn btn-secondary small">← Back</button>
+                                </div>
+
+                                <div class="create-top">
+                                    <label>Quiz Title</label>
+                                    <input type="text" id="create-title" placeholder="e.g. Apollo Trivia" autocomplete="off">
+                                </div>
+
+                                <div id="questions-container"></div>
+
+                                <div class="create-footer">
+                                    <button type="button" id="add-question-btn" class="btn btn-secondary">+ Add Question</button>
+                                    <button type="button" id="save-quiz-btn" class="btn btn-primary">Save Quiz</button>
+                                </div>
+                                <div id="create-status" class="field-status"></div>
+                            </div>
+                        </div>
+
+                        <!-- TAKE VIEW -->
+                        <div id="view-take" class="hidden">
+                            <div class="card take-card">
+                                <div class="take-header">
+                                    <h2 id="take-quiz-title">Quiz Title</h2>
+                                    <p id="take-quiz-meta">By @owner · 0 questions</p>
+                                </div>
+
+                                <div id="take-questions-container"></div>
+
+                                <div class="take-actions">
+                                    <button type="button" id="take-back-btn" class="btn btn-secondary">Back</button>
+                                    <button type="button" id="submit-quiz-btn" class="btn btn-primary">Submit Answers</button>
+                                </div>
+                                <div id="take-submit-status" class="field-status"></div>
+                            </div>
+                        </div>
+
+                        <!-- RESULT VIEW -->
+                        <div id="view-result" class="hidden">
+                            <div class="card result-card">
+                                <div class="result-title" id="result-title">Quiz Result</div>
+                                <div class="result-score" id="result-score">0 / 0</div>
+                                <div class="result-details" id="result-details"></div>
+                                <div class="result-breakdown" id="result-breakdown"></div>
+                                <button type="button" id="result-back-btn" class="btn btn-primary">Back to Quizzes</button>
+                            </div>
+                        </div>
+
+                    </div>
+                </main>
+            </div>
+        </div>
+    </div>
+
+    <!-- Share Modal -->
+    <div id="share-backdrop" class="modal-backdrop"></div>
+    <div id="share-panel" class="modal-panel" role="dialog" aria-modal="true">
+        <div class="modal-header">
+            <h3>Share Quiz</h3>
+            <button type="button" id="share-close-btn" class="modal-close-btn" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+            <div class="share-block">
+                <label>Quiz Code</label>
+                <div id="share-code-display" class="share-code-box">------</div>
+                <div class="share-actions">
+                    <button type="button" id="share-copy-code-btn" class="btn btn-secondary small">Copy Code</button>
+                </div>
+            </div>
+
+            <div class="share-block">
+                <label>Shareable Link</label>
+                <div class="share-link-box">
+                    <a id="share-link-anchor" class="share-link-anchor" href="#" target="_blank" rel="noopener"></a>
+                </div>
+                <div class="share-actions">
+                    <button type="button" id="share-copy-link-btn" class="btn btn-primary small">Copy Link</button>
+                </div>
+            </div>
+
+            <div class="share-block">
+                <label>Send Directly in DMs</label>
+                <button type="button" id="share-send-dm-btn" class="btn btn-secondary" style="width:100%;">Send to a Friend in DMs</button>
+                <div id="share-dm-status" class="field-status"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- DM Friend Picker Modal -->
+    <div id="dm-backdrop" class="modal-backdrop"></div>
+    <div id="dm-panel-modal" class="modal-panel" role="dialog" aria-modal="true">
+        <div class="modal-header">
+            <h3>Send Quiz to Friend</h3>
+            <button type="button" id="dm-close-btn" class="modal-close-btn" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+            <div id="dm-friends-list"></div>
+        </div>
+    </div>
+
+    <!-- Quiz Results Viewer Modal -->
+    <div id="quiz-results-backdrop" class="modal-backdrop"></div>
+    <div id="quiz-results-panel" class="modal-panel" role="dialog" aria-modal="true">
+        <div class="modal-header">
+            <h3 id="quiz-results-title">Results</h3>
+            <button type="button" id="quiz-results-close-btn" class="modal-close-btn" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+            <div id="quiz-results-body"></div>
+        </div>
+    </div>
+
+    <!-- Confirm Modal -->
+    <div id="confirm-backdrop" class="modal-backdrop"></div>
+    <div id="confirm-panel" class="modal-panel confirm-panel" role="dialog" aria-modal="true">
+        <div class="modal-header">
+            <h3 id="confirm-title">Confirm</h3>
+        </div>
+        <div class="confirm-body">
+            <div id="confirm-message" class="confirm-message"></div>
+            <div class="confirm-actions">
+                <button type="button" id="confirm-cancel-btn" class="btn btn-secondary">Cancel</button>
+                <button type="button" id="confirm-ok-btn" class="btn btn-primary">Confirm</button>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
