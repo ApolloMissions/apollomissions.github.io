@@ -68,6 +68,9 @@
         const tabMyQuizzes = document.getElementById('tab-my-quizzes');
         const tabTakeQuiz = document.getElementById('tab-take-quiz');
         const tabCreateQuiz = document.getElementById('tab-create-quiz');
+        const tabSubmitted = document.getElementById('tab-submitted');
+        const submittedList = document.getElementById('submitted-quizzes-list');
+        const submittedSection = document.getElementById('submitted-quizzes-section');
 
         const myQuizzesList = document.getElementById('my-quizzes-list');
         const takeCodeInput = document.getElementById('take-code-input');
@@ -138,6 +141,8 @@
 
         let myQuizzes = [];
         let myQuizzesUnsub = null;
+        let submittedQuizzesUnsub = null;
+        let submittedQuizzes = [];
         let friendsMap = new Map();
         let friendsUnsub = null;
         let activeQuiz = null;
@@ -387,6 +392,116 @@
             }, (err) => {
                 console.error("[Quiz] myQuizzes error:", err);
                 showError("Could not load your quizzes: " + (err.message || err.code));
+            });
+        }
+
+        // ------------------------------------------------------------
+        // Submitted quizzes: find this user's attempts in quiz result maps.
+        // This also includes attempts made before the Submitted tab existed.
+        // ------------------------------------------------------------
+        function listenSubmittedQuizzes() {
+            if (!currentUsername) return;
+            if (submittedQuizzesUnsub) submittedQuizzesUnsub();
+            submittedQuizzesUnsub = onSnapshot(quizzesCollection, (snap) => {
+                const mine = [];
+                snap.forEach(d => {
+                    const quiz = { id: d.id, ...d.data() };
+                    const results = quiz.results || {};
+                    Object.entries(results).forEach(([resultId, result]) => {
+                        if (result && (result.takerKey === keyOf(currentUsername) || keyOf(result.taker || '') === keyOf(currentUsername))) {
+                            mine.push({ quiz, resultId, result });
+                        }
+                    });
+                });
+                mine.sort((a,b) => {
+                    const ta = a.result.submittedAt?.toMillis ? a.result.submittedAt.toMillis() : 0;
+                    const tb = b.result.submittedAt?.toMillis ? b.result.submittedAt.toMillis() : 0;
+                    return tb - ta;
+                });
+                submittedQuizzes = mine;
+                renderSubmittedQuizzes();
+            }, (err) => {
+                console.error('[Quiz] submitted quizzes listener:', err);
+                submittedList.innerHTML = `<div class="empty-list">Could not load submitted quizzes. Check your Firestore read permissions.</div>`;
+            });
+        }
+
+        function renderSubmittedQuizzes() {
+            if (!submittedList) return;
+            submittedList.innerHTML = '';
+            if (!submittedQuizzes.length) {
+                submittedList.innerHTML = `<div class="empty-list">You haven't taken any quizzes yet. Completed quizzes will appear here.</div>`;
+                return;
+            }
+            submittedQuizzes.forEach(({ quiz, resultId, result }) => {
+                const questions = Array.isArray(quiz.questions) ? quiz.questions : [];
+                const answers = Array.isArray(result.answers) ? result.answers : [];
+                const grades = result.manualGrades || {};
+                let score = 0;
+                let pending = 0;
+                questions.forEach((q, idx) => {
+                    const type = q.type || 'single';
+                    if (type === 'short') {
+                        if (typeof grades[idx] === 'boolean') { if (grades[idx]) score++; }
+                        else pending++;
+                    } else if (type === 'multi') {
+                        const chosen = decodeMultiAnswer(answers[idx]).slice().sort((a,b)=>a-b);
+                        const correct = (q.correctIndices || [q.correctIndex]).map(Number).slice().sort((a,b)=>a-b);
+                        if (JSON.stringify(chosen) === JSON.stringify(correct)) score++;
+                    } else if (Number(answers[idx]) === Number(q.correctIndex || 0)) score++;
+                });
+                const total = Number(result.total || questions.length);
+                const pct = total ? Math.round(score / total * 100) : 0;
+                const card = document.createElement('div');
+                card.className = 'quiz-card';
+                card.innerHTML = `
+                    <div class="quiz-card-top">
+                        <div class="quiz-card-title">${escapeHtml(quiz.title || 'Untitled Quiz')}</div>
+                        <div class="quiz-code-badge">${escapeHtml(quiz.code || 'Quiz')}</div>
+                    </div>
+                    <div class="quiz-card-meta">Submitted ${formatEST(result.submittedAt)} · ${total} question${total === 1 ? '' : 's'}</div>
+                    <div class="quiz-card-actions">
+                        <span class="result-score-badge">${score}/${total}${pending ? ` · ${pending} pending` : ` (${pct}%)`}</span>
+                        <button type="button" class="btn btn-secondary small" data-action="toggle">View results ▾</button>
+                    </div>
+                    <div class="submitted-detail hidden"></div>`;
+                const detail = card.querySelector('.submitted-detail');
+                card.querySelector('[data-action="toggle"]').addEventListener('click', (e) => {
+                    const opening = detail.classList.contains('hidden');
+                    detail.classList.toggle('hidden', !opening);
+                    e.currentTarget.textContent = opening ? 'Hide results ▴' : 'View results ▾';
+                });
+                const status = document.createElement('div');
+                status.className = 'result-manual-status';
+                status.textContent = pending ? `Score so far: ${score}/${total} · ${pending} short response(s) awaiting manual grading` : `Final score: ${score}/${total} (${pct}%)`;
+                detail.appendChild(status);
+                questions.forEach((q, idx) => {
+                    const type = q.type || 'single';
+                    const answer = answers[idx];
+                    const isShort = type === 'short';
+                    const chosen = isShort ? (answer || '(no response)') : type === 'multi'
+                        ? (decodeMultiAnswer(answer).map(i => q.options?.[i]).filter(v => v !== undefined).join(', ') || '(no answer)')
+                        : (q.options?.[answer] ?? '(no answer)');
+                    const row = document.createElement('div');
+                    row.className = 'result-q-row';
+                    const qText = document.createElement('div'); qText.className = 'result-q-text'; qText.textContent = `${idx + 1}. ${q.text || ''}`;
+                    const answerLine = document.createElement('div'); answerLine.className = 'result-ans-line your';
+                    answerLine.innerHTML = `<span class="ans-label">Your answer:</span><span class="ans-val">${escapeHtml(String(chosen))}</span>`;
+                    row.append(qText, answerLine);
+                    if (isShort) {
+                        const grade = document.createElement('div'); grade.className = 'manual-grade-label';
+                        grade.textContent = typeof grades[idx] !== 'boolean' ? 'Awaiting manual review' : grades[idx] ? 'Marked correct' : 'Marked incorrect';
+                        row.appendChild(grade);
+                    } else {
+                        const correctIndices = type === 'multi' ? (q.correctIndices || [q.correctIndex]).map(Number) : [Number(q.correctIndex || 0)];
+                        const correctText = correctIndices.map(i => q.options?.[i]).filter(v => v !== undefined).join(', ');
+                        const correctLine = document.createElement('div'); correctLine.className = 'result-ans-line';
+                        correctLine.innerHTML = `<span class="ans-label">Correct answer:</span><span class="ans-val">${escapeHtml(correctText)}</span>`;
+                        row.appendChild(correctLine);
+                    }
+                    detail.appendChild(row);
+                });
+                submittedList.appendChild(card);
             });
         }
 
@@ -1269,6 +1384,14 @@
             tabMyQuizzes.classList.add('active');
             tabTakeQuiz.classList.remove('active');
             tabCreateQuiz.classList.remove('active');
+            tabSubmitted.classList.remove('active');
+            myQuizzesList.parentElement.previousElementSibling?.classList.remove('hidden');
+            submittedSection.classList.add('hidden');
+            const takeCard = document.querySelector('#view-home .take-code-card');
+            if (takeCard) takeCard.classList.remove('hidden');
+            myQuizzesList.previousElementSibling?.classList.remove('hidden');
+            myQuizzesList.classList.remove('hidden');
+            submittedSection.classList.add('hidden');
             showView(viewHome);
         });
 
@@ -1276,8 +1399,28 @@
             tabTakeQuiz.classList.add('active');
             tabMyQuizzes.classList.remove('active');
             tabCreateQuiz.classList.remove('active');
+            tabSubmitted.classList.remove('active');
+            submittedSection.classList.add('hidden');
+            const takeCard = document.querySelector('#view-home .take-code-card');
+            if (takeCard) takeCard.classList.remove('hidden');
+            myQuizzesList.previousElementSibling?.classList.remove('hidden');
+            myQuizzesList.classList.remove('hidden');
             showView(viewHome);
             takeCodeInput.focus();
+        });
+
+        tabSubmitted.addEventListener('click', () => {
+            tabSubmitted.classList.add('active');
+            tabMyQuizzes.classList.remove('active');
+            tabTakeQuiz.classList.remove('active');
+            tabCreateQuiz.classList.remove('active');
+            const takeCard = document.querySelector('#view-home .take-code-card');
+            const myHeading = myQuizzesList.previousElementSibling;
+            if (takeCard) takeCard.classList.add('hidden');
+            if (myHeading) myHeading.classList.add('hidden');
+            myQuizzesList.classList.add('hidden');
+            submittedSection.classList.remove('hidden');
+            showView(viewHome);
         });
 
         tabCreateQuiz.addEventListener('click', () => {
@@ -1285,6 +1428,12 @@
             tabCreateQuiz.classList.add('active');
             tabMyQuizzes.classList.remove('active');
             tabTakeQuiz.classList.remove('active');
+            tabSubmitted.classList.remove('active');
+            const takeCard = document.querySelector('#view-home .take-code-card');
+            if (takeCard) takeCard.classList.remove('hidden');
+            myQuizzesList.previousElementSibling?.classList.remove('hidden');
+            myQuizzesList.classList.remove('hidden');
+            submittedSection.classList.add('hidden');
             if (createQuestions.length === 0) {
                 createQuestions = [newQuestionObj()];
                 renderCreateQuestions();
@@ -1325,6 +1474,7 @@
 
                 loadTabs();
                 listenMyQuizzes();
+                listenSubmittedQuizzes();
                 listenFriends();
 
                 const hadDraft = loadDraft();
@@ -1356,6 +1506,7 @@
                 quizRoot.classList.remove('hidden');
                 loadTabs();
                 listenMyQuizzes();
+                listenSubmittedQuizzes();
                 listenFriends();
                 showView(viewHome);
             }
@@ -2323,6 +2474,7 @@
                         <div id="view-home">
                             <div class="home-tabs">
                                 <button type="button" id="tab-my-quizzes" class="home-tab active">My Quizzes</button>
+                                <button type="button" id="tab-submitted" class="home-tab">Submitted</button>
                                 <button type="button" id="tab-take-quiz" class="home-tab">Take a Quiz</button>
                                 <button type="button" id="tab-create-quiz" class="home-tab">+ Create Quiz</button>
                             </div>
@@ -2342,6 +2494,11 @@
                                 <h3>My Saved Quizzes</h3>
                             </div>
                             <div id="my-quizzes-list"></div>
+
+                            <div id="submitted-quizzes-section" class="hidden">
+                                <div class="section-head"><h3>Submitted Quizzes</h3></div>
+                                <div id="submitted-quizzes-list"></div>
+                            </div>
                         </div>
 
                         <!-- CREATE VIEW -->
