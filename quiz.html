@@ -437,20 +437,18 @@
                 const questions = Array.isArray(quiz.questions) ? quiz.questions : [];
                 const answers = Array.isArray(result.answers) ? result.answers : [];
                 const grades = result.manualGrades || {};
+                const scoredQuestions = questions.filter(q => (q.type || 'single') !== 'short');
                 let score = 0;
-                let pending = 0;
-                questions.forEach((q, idx) => {
+                scoredQuestions.forEach(q => {
+                    const idx = questions.indexOf(q);
                     const type = q.type || 'single';
-                    if (type === 'short') {
-                        if (typeof grades[idx] === 'boolean') { if (grades[idx]) score++; }
-                        else pending++;
-                    } else if (type === 'multi') {
+                    if (type === 'multi') {
                         const chosen = decodeMultiAnswer(answers[idx]).slice().sort((a,b)=>a-b);
                         const correct = (q.correctIndices || [q.correctIndex]).map(Number).slice().sort((a,b)=>a-b);
                         if (JSON.stringify(chosen) === JSON.stringify(correct)) score++;
                     } else if (Number(answers[idx]) === Number(q.correctIndex || 0)) score++;
                 });
-                const total = Number(result.total || questions.length);
+                const total = scoredQuestions.length;
                 const pct = total ? Math.round(score / total * 100) : 0;
                 const card = document.createElement('div');
                 card.className = 'quiz-card';
@@ -461,7 +459,7 @@
                     </div>
                     <div class="quiz-card-meta">Submitted ${formatEST(result.submittedAt)} · ${total} question${total === 1 ? '' : 's'}</div>
                     <div class="quiz-card-actions">
-                        <span class="result-score-badge">${score}/${total}${pending ? ` · ${pending} pending` : ` (${pct}%)`}</span>
+                        <span class="result-score-badge">${score}/${total} (${pct}%)</span>
                         <button type="button" class="btn btn-secondary small" data-action="toggle">View results ▾</button>
                     </div>
                     <div class="submitted-detail hidden"></div>`;
@@ -471,10 +469,6 @@
                     detail.classList.toggle('hidden', !opening);
                     e.currentTarget.textContent = opening ? 'Hide results ▴' : 'View results ▾';
                 });
-                const status = document.createElement('div');
-                status.className = 'result-manual-status';
-                status.textContent = pending ? `Score so far: ${score}/${total} · ${pending} short response(s) awaiting manual grading` : `Final score: ${score}/${total} (${pct}%)`;
-                detail.appendChild(status);
                 questions.forEach((q, idx) => {
                     const type = q.type || 'single';
                     const answer = answers[idx];
@@ -488,11 +482,7 @@
                     const answerLine = document.createElement('div'); answerLine.className = 'result-ans-line your';
                     answerLine.innerHTML = `<span class="ans-label">Your answer:</span><span class="ans-val">${escapeHtml(String(chosen))}</span>`;
                     row.append(qText, answerLine);
-                    if (isShort) {
-                        const grade = document.createElement('div'); grade.className = 'manual-grade-label';
-                        grade.textContent = typeof grades[idx] !== 'boolean' ? 'Awaiting manual review' : grades[idx] ? 'Marked correct' : 'Marked incorrect';
-                        row.appendChild(grade);
-                    } else {
+                    if (!isShort) {
                         const correctIndices = type === 'multi' ? (q.correctIndices || [q.correctIndex]).map(Number) : [Number(q.correctIndex || 0)];
                         const correctText = correctIndices.map(i => q.options?.[i]).filter(v => v !== undefined).join(', ');
                         const correctLine = document.createElement('div'); correctLine.className = 'result-ans-line';
@@ -937,26 +927,25 @@
                 return answer === Number(q.correctIndex || 0);
             };
             const manualGrades = {};
-            const score = activeQuiz.questions.reduce((n,q,i)=>n+(isAutoCorrect(q,answers[i]) === true ? 1 : 0),0);
-            const pendingManual = activeQuiz.questions.filter(q => (q.type || 'single') === 'short').length;
-            const total = activeQuiz.questions.length, resultId = `${keyOf(currentUsername)}_${Date.now()}`;
+            const scoredQuestions = activeQuiz.questions.filter(q => (q.type || 'single') !== 'short');
+            const score = scoredQuestions.reduce((n,q)=>n+(isAutoCorrect(q,answers[activeQuiz.questions.indexOf(q)]) === true ? 1 : 0),0);
+            const total = scoredQuestions.length, resultId = `${keyOf(currentUsername)}_${Date.now()}`;
             takeSubmitStatus.textContent = 'Submitting…'; submitQuizBtn.disabled = true;
             try {
                 await updateDoc(doc(db, "quizzes", activeQuizId), {
                     [`results.${resultId}`]: {
                         taker:currentUsername, takerKey:keyOf(currentUsername),
                         takerDisplay:currentDisplayName || currentUsername, score, total, answers, manualGrades,
-                        pendingManual,
                         submittedAt:serverTimestamp()
                     }
                 });
                 resultTitleEl.textContent = activeQuiz.title || 'Quiz Result';
-                resultScoreEl.textContent = pendingManual ? `${score} / ${total} · pending review` : `${score} / ${total}`;
+                resultScoreEl.textContent = `${score} / ${total}${total ? ` (${Math.round(score / total * 100)}%)` : ''}`;
                 resultDetailsEl.innerHTML = `
                     <div class="summary-row"><span>Quiz</span><b>${escapeHtml(activeQuiz.title || 'Untitled')}</b></div>
                     <div class="summary-row"><span>Created by</span><b>${formatUserTag(activeQuiz.ownerDisplay, activeQuiz.owner)}</b></div>
                     <div class="summary-row"><span>Taken by</span><b>${formatUserTag(currentDisplayName, currentUsername)}</b></div>
-                    <div class="summary-row"><span>Score</span><b>${score} / ${total}${pendingManual ? ` · ${pendingManual} short response(s) awaiting manual grading` : ` (${Math.round(score/total*100)}%)`}</b></div>`;
+                    <div class="summary-row"><span>Score</span><b>${score} / ${total}${total ? ` (${Math.round(score/total*100)}%)` : ''}</b></div>`;
                 resultBreakdownEl.innerHTML = "";
                 activeQuiz.questions.forEach((q,idx) => {
                     const type=q.type||'single', answer=answers[idx], correct=isAutoCorrect(q,answer);
@@ -964,7 +953,7 @@
                     const correctText=type==='multi' ? (q.correctIndices||[q.correctIndex]).map(i=>q.options[i]).join(', ') : q.options[q.correctIndex] ?? '(none)';
                     const item=document.createElement('div'); item.className='breakdown-item '+(correct===null?'pending':correct?'correct':'wrong');
                     item.innerHTML=`<div class="breakdown-q">${idx+1}. ${escapeHtml(q.text||'')}</div>
-                    <div class="breakdown-line your-line ${correct===null?'':correct?'correct':'wrong'}"><span class="line-label">Your answer:</span><span class="line-value">${escapeHtml(yourText)} ${correct===null?'· Awaiting manual review':correct?'✓':'✗'}</span></div>
+                    <div class="breakdown-line your-line ${correct===null?'':correct?'correct':'wrong'}"><span class="line-label">Your answer:</span><span class="line-value">${escapeHtml(yourText)} ${correct===null?'':correct?'✓':'✗'}</span></div>
                     ${type!=='short' && !correct?`<div class="breakdown-line correct-line"><span class="line-label">Correct answer:</span><span class="line-value">${escapeHtml(correctText)}</span></div>`:''}`;
                     resultBreakdownEl.appendChild(item);
                 });
@@ -1214,17 +1203,15 @@
                         let points = 0;
                         questions.forEach((q, idx) => {
                             const type = q.type || 'single';
-                            if (type === 'short') {
-                                if (manualGrades[idx] === true) points++;
-                            } else if (type === 'multi') {
+                            if (type === 'short') return;
+                            if (type === 'multi') {
                                 const chosen = decodeMultiAnswer(answers[idx]).slice().sort((a,b)=>a-b);
-                                const correct = (q.correctIndices || [q.correctIndex]).slice().sort((a,b)=>a-b);
+                                const correct = (q.correctIndices || [q.correctIndex]).map(Number).slice().sort((a,b)=>a-b);
                                 if (JSON.stringify(chosen) === JSON.stringify(correct)) points++;
-                            } else if (answers[idx] === Number(q.correctIndex || 0)) points++;
+                            } else if (Number(answers[idx]) === Number(q.correctIndex || 0)) points++;
                         });
                         return points;
                     };
-                    const pendingCount = () => questions.filter((q, idx) => (q.type || 'single') === 'short' && typeof manualGrades[idx] !== 'boolean').length;
 
                     const detailsWrap = document.createElement('details');
                     detailsWrap.className = 'result-dropdown';
@@ -1232,15 +1219,14 @@
                     const summary = document.createElement('summary');
                     summary.className = 'result-summary';
                     const score = getScore();
-                    const pending = pendingCount();
-                    const pct = r.total ? Math.round((score / r.total) * 100) : 0;
+                    const pct = objectiveCount ? Math.round((score / objectiveCount) * 100) : 0;
                     summary.innerHTML = `
                         <div class="result-summary-left">
                             <div class="result-user-tag">${formatUserTag(r.takerDisplay, r.taker)}</div>
                             <div class="result-time">${formatEST(r.submittedAt)}</div>
                         </div>
                         <div class="result-summary-right">
-                            <span class="result-score-badge">${pending ? `${score}/${r.total} · ${pending} pending` : `${score}/${r.total} (${pct}%)`}</span>
+                            <span class="result-score-badge">${score}/${objectiveCount} (${pct}%)</span>
                             <span class="dropdown-chevron">▾</span>
                         </div>
                     `;
@@ -1249,19 +1235,12 @@
                     const body = document.createElement('div');
                     body.className = 'result-dropdown-body';
 
-                    const scoreLine = document.createElement('div');
-                    scoreLine.className = 'result-manual-status';
                     const updateStatus = () => {
                         const currentScore = getScore();
-                        const remaining = pendingCount();
-                        scoreLine.textContent = remaining
-                            ? `Score so far: ${currentScore}/${r.total} · ${remaining} short response(s) still need grading`
-                            : `Final score: ${currentScore}/${r.total} (${r.total ? Math.round(currentScore/r.total*100) : 0}%)`;
-                        summary.querySelector('.result-score-badge').textContent = remaining
-                            ? `${currentScore}/${r.total} · ${remaining} pending`
-                            : `${currentScore}/${r.total} (${r.total ? Math.round(currentScore/r.total*100) : 0}%)`;
+                        const currentPct = objectiveCount ? Math.round(currentScore / objectiveCount * 100) : 0;
+                        summary.querySelector('.result-score-badge').textContent =
+                            `${currentScore}/${objectiveCount} (${currentPct}%)`;
                     };
-                    body.appendChild(scoreLine);
 
                     questions.forEach((q, idx) => {
                         const answer = answers[idx];
@@ -1290,7 +1269,9 @@
                             const status = document.createElement('span');
                             status.className = 'manual-grade-label';
                             const setStatus = () => {
-                                status.textContent = typeof manualGrades[idx] !== 'boolean' ? 'Not graded yet' : manualGrades[idx] ? 'Marked correct' : 'Marked incorrect';
+                                status.textContent = typeof manualGrades[idx] !== 'boolean'
+                                    ? ''
+                                    : manualGrades[idx] ? 'Marked correct' : 'Marked incorrect';
                             };
                             const correctBtn = document.createElement('button');
                             correctBtn.type = 'button'; correctBtn.className = 'btn btn-secondary small';
@@ -1306,7 +1287,7 @@
                                     await updateDoc(doc(db, "quizzes", quiz.id), {
                                         [`results.${id}.manualGrades`]: manualGrades,
                                         [`results.${id}.score`]: getScore(),
-                                        [`results.${id}.pendingManual`]: pendingCount()
+                                        [`results.${id}.total`]: objectiveCount
                                     });
                                     row.classList.toggle('correct', value);
                                     row.classList.toggle('wrong', !value);
