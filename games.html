@@ -1,1 +1,2183 @@
-shhh... under cunstruction 🤫🤫
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#06070b">
+    <title>Games · Apollo Missions</title>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js";
+        import { getAnalytics } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-analytics.js";
+        import {
+            getAuth,
+            onAuthStateChanged,
+            signOut
+        } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
+        import {
+            getFirestore,
+            collection,
+            doc,
+            setDoc,
+            addDoc,
+            updateDoc,
+            deleteDoc,
+            onSnapshot,
+            serverTimestamp,
+            getDoc,
+            getDocs,
+            query,
+            where
+        } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyAOu2WoDgD2xXa3xClA4nd3XfrCx9ZI-Kc",
+            authDomain: "apollomissions-fd344.firebaseapp.com",
+            projectId: "apollomissions-fd344",
+            storageBucket: "apollomissions-fd344.firebasestorage.app",
+            messagingSenderId: "215806088407",
+            appId: "1:215806088407:web:881632d5302b43c8384c92",
+            measurementId: "G-98J6K50Z3J"
+        };
+
+        const SITE_BASE = "https://apollomissions.github.io";
+        const app = initializeApp(firebaseConfig);
+        const analytics = getAnalytics(app);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        const usernamesCollection = collection(db, "usernames");
+        const gameRoomsCollection = collection(db, "gameRooms");
+
+        const DEFAULT_PFP = "https://i.pinimg.com/originals/47/0f/a8/470fa8ecdf5bb4efbedc3e05751bfa17.jpg?nii=t";
+        const APOLLO_LOGO = "https://i.pinimg.com/originals/e7/89/5c/e7895c39034de00da9c0baf9e55470f3.png";
+
+        // DOM
+        const loadingScreen = document.getElementById('loading-screen');
+        const gamesRoot = document.getElementById('games-root');
+        const logoutBtn = document.getElementById('logout-btn');
+        const navList = document.getElementById('nav-list');
+        const sidebarBrand = document.getElementById('sidebar-brand');
+        const errorBanner = document.getElementById('error-banner');
+
+        const viewHome = document.getElementById('view-home');
+        const viewLobby = document.getElementById('view-lobby');
+        const viewGame = document.getElementById('view-game');
+
+        const gamesGrid = document.getElementById('games-grid');
+        const joinCodeInput = document.getElementById('join-code-input');
+        const joinCodeBtn = document.getElementById('join-code-btn');
+        const joinStatus = document.getElementById('join-status');
+
+        // Select modal
+        const selectBackdrop = document.getElementById('select-backdrop');
+        const selectPanel = document.getElementById('select-panel');
+        const selectCloseBtn = document.getElementById('select-close-btn');
+        const selectTitle = document.getElementById('select-title');
+        const selectIcon = document.getElementById('select-icon');
+        const difficultyGroup = document.getElementById('difficulty-group');
+        const modeGroup = document.getElementById('mode-group');
+        const startGameBtn = document.getElementById('start-game-btn');
+        const selectStatus = document.getElementById('select-status');
+
+        // Share / Lobby
+        const shareBackdrop = document.getElementById('share-backdrop');
+        const sharePanel = document.getElementById('share-panel');
+        const shareCloseBtn = document.getElementById('share-close-btn');
+        const shareCodeDisplay = document.getElementById('share-code-display');
+        const shareLinkAnchor = document.getElementById('share-link-anchor');
+        const shareCopyLinkBtn = document.getElementById('share-copy-link-btn');
+        const shareCopyCodeBtn = document.getElementById('share-copy-code-btn');
+        const lobbyStatusText = document.getElementById('lobby-status-text');
+        const lobbyPlayersEl = document.getElementById('lobby-players');
+        const lobbyLeaveBtn = document.getElementById('lobby-leave-btn');
+
+        // Game view
+        const gameTitleEl = document.getElementById('game-title');
+        const gameMetaEl = document.getElementById('game-meta');
+        const gameBoardEl = document.getElementById('game-board');
+        const gameStatusEl = document.getElementById('game-status');
+        const gameBackBtn = document.getElementById('game-back-btn');
+        const gameRematchBtn = document.getElementById('game-rematch-btn');
+
+        sidebarBrand.innerHTML = `<img src="${APOLLO_LOGO}" alt="Apollo Missions" onerror="this.style.display='none';this.parentElement.textContent='AM';">`;
+
+        let currentUser = null;
+        let currentUsername = null;
+        let currentDisplayName = null;
+
+        let selectedGame = null;
+        let selectedDifficulty = 'medium';
+        let selectedMode = 'ai';
+        let activeRoomId = null;
+        let activeRoomUnsub = null;
+        let isHost = false;
+        let mySymbol = null;
+        let gameState = null;
+        let friendsUnsub = null;
+        const friendsMap = new Map();
+        let dmTargetRoom = null;
+
+        // ------------------------------------------------------------
+        // Game catalog
+        // ------------------------------------------------------------
+        const GAMES = [
+            {
+                id: 'ttt',
+                name: 'Tic-Tac-Toe',
+                desc: 'Classic 3×3. Get three in a row.',
+                icon: '✕○',
+                color: '#6c8cff',
+                supportsAI: true,
+                supportsMP: true,
+                difficulties: ['easy', 'medium', 'hard']
+            },
+            {
+                id: 'c4',
+                name: 'Connect Four',
+                desc: 'Drop discs. Connect four in a line.',
+                icon: '⬤⬤',
+                color: '#ff6b8a',
+                supportsAI: true,
+                supportsMP: true,
+                difficulties: ['easy', 'medium', 'hard']
+            },
+            {
+                id: 'wordle',
+                name: 'Wordle',
+                desc: 'Guess the 5-letter word in 6 tries.',
+                icon: 'Aa',
+                color: '#4ade80',
+                supportsAI: false,
+                supportsMP: true,
+                difficulties: ['easy', 'medium', 'hard']
+            },
+            {
+                id: 'rps',
+                name: 'Rock Paper Scissors',
+                desc: 'Best of 5. Classic hand game.',
+                icon: '✊✋✌',
+                color: '#fbbf24',
+                supportsAI: true,
+                supportsMP: true,
+                difficulties: ['easy', 'medium', 'hard']
+            },
+            {
+                id: 'memory',
+                name: 'Memory Match',
+                desc: 'Flip cards and find all the pairs.',
+                icon: '🃏',
+                color: '#a78bfa',
+                supportsAI: false,
+                supportsMP: true,
+                difficulties: ['easy', 'medium', 'hard']
+            }
+        ];
+
+        // Word lists for Wordle
+        const WORD_LISTS = {
+            easy: ['APPLE','HOUSE','WATER','LIGHT','MUSIC','HAPPY','SMILE','HEART','DREAM','PEACE','PLANT','STORM','CLOUD','RIVER','OCEAN'],
+            medium: ['BRAVE','CRISP','FLAME','GHOST','JELLY','KNIFE','LUNAR','MANGO','NOBLE','PRISM','QUIET','RIDGE','SPARK','THORN','VIVID'],
+            hard: ['ABYSS','BLITZ','CRYPT','DWARF','EPOCH','FJORD','GLYPH','HAVOC','IVORY','JAZZY','KAYAK','LYMPH','NYMPH','OZONE','PROXY']
+        };
+
+        // ------------------------------------------------------------
+        // Helpers
+        // ------------------------------------------------------------
+        function showError(msg) {
+            errorBanner.textContent = msg;
+            errorBanner.classList.remove('hidden');
+        }
+        function clearError() {
+            errorBanner.textContent = '';
+            errorBanner.classList.add('hidden');
+        }
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+        function keyOf(username) {
+            return (username || '').toLowerCase();
+        }
+        function formatUserTag(display, username) {
+            const d = (display || username || 'User').trim();
+            const u = (username || '').trim();
+            if (!u) return escapeHtml(d);
+            return `${escapeHtml(d)} <span class="user-handle">(@${escapeHtml(u)})</span>`;
+        }
+        function makeCode(len = 6) {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let out = '';
+            for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+            return out;
+        }
+        function formatEST(ts) {
+            if (!ts) return '';
+            let date = typeof ts.toDate === 'function' ? ts.toDate() : new Date(ts);
+            return new Intl.DateTimeFormat('en-US', {
+                timeZone: 'America/New_York',
+                month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true
+            }).format(date);
+        }
+
+        async function resolveMyUsername(user) {
+            const snap = await getDocs(usernamesCollection);
+            let match = null;
+            snap.forEach(d => {
+                const data = d.data() || {};
+                if (data.email && user.email && data.email.toLowerCase() === user.email.toLowerCase()) {
+                    match = { username: d.id, data };
+                }
+            });
+            if (match) return match;
+            const dn = (user.displayName || '').toLowerCase();
+            snap.forEach(d => {
+                if (!match && d.id.toLowerCase() === dn) match = { username: d.id, data: d.data() || {} };
+            });
+            if (match) return match;
+            return { username: user.email ? user.email.split('@')[0] : "User", data: {} };
+        }
+
+        // ------------------------------------------------------------
+        // Tabs / Nav
+        // ------------------------------------------------------------
+        async function loadTabs() {
+            let raw = "";
+            try {
+                const res = await fetch('/tabs.txt', { cache: 'no-store' });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                raw = await res.text();
+            } catch (err) {
+                raw = "1. Dashboard\ndashboard.html\n\n2. Quiz\nquiz.html\n\n3. Games\ngames.html\n\n4. Settings\nsettings.html\n\n5. Chat\nchat.html";
+            }
+            const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            const tabs = [];
+            for (let i = 0; i < lines.length; i++) {
+                const m = lines[i].match(/^\d+\.\s*(.+)$/);
+                if (m && lines[i + 1] && /\.html$/i.test(lines[i + 1])) {
+                    tabs.push({ name: m[1].trim(), href: '/' + lines[i + 1].trim() });
+                    i++;
+                }
+            }
+            if (!tabs.some(t => t.name.toLowerCase() === 'games')) {
+                tabs.push({ name: "Games", href: "/games.html" });
+            }
+            navList.innerHTML = "";
+            tabs.forEach(tab => {
+                const li = document.createElement('li');
+                const a = document.createElement('a');
+                a.href = tab.href;
+                a.className = 'nav-link';
+                a.dataset.tab = tab.name.toLowerCase();
+                const dot = document.createElement('span');
+                dot.className = 'nav-dot';
+                a.appendChild(dot);
+                const label = document.createElement('span');
+                label.textContent = tab.name;
+                a.appendChild(label);
+                if (tab.name.toLowerCase() === 'games') a.classList.add('active');
+                li.appendChild(a);
+                navList.appendChild(li);
+            });
+            navList.querySelectorAll('.nav-link').forEach(link => {
+                link.addEventListener('click', () => {
+                    if (window.innerWidth <= 860) setSidebar(false);
+                });
+            });
+        }
+
+        function showView(view) {
+            viewHome.classList.add('hidden');
+            viewLobby.classList.add('hidden');
+            viewGame.classList.add('hidden');
+            if (view) view.classList.remove('hidden');
+        }
+
+        // ------------------------------------------------------------
+        // Render game cards
+        // ------------------------------------------------------------
+        function renderGamesGrid() {
+            gamesGrid.innerHTML = '';
+            GAMES.forEach(g => {
+                const card = document.createElement('button');
+                card.type = 'button';
+                card.className = 'game-card';
+                card.style.setProperty('--game-accent', g.color);
+                card.innerHTML = `
+                    <div class="game-icon" style="background: linear-gradient(135deg, ${g.color}33, ${g.color}11); border-color: ${g.color}55;">
+                        <span>${g.icon}</span>
+                    </div>
+                    <div class="game-info">
+                        <div class="game-name">${escapeHtml(g.name)}</div>
+                        <div class="game-desc">${escapeHtml(g.desc)}</div>
+                        <div class="game-tags">
+                            ${g.supportsAI ? '<span class="tag">AI</span>' : ''}
+                            ${g.supportsMP ? '<span class="tag">Multiplayer</span>' : ''}
+                        </div>
+                    </div>
+                    <div class="game-arrow">›</div>
+                `;
+                card.addEventListener('click', () => openSelectModal(g));
+                gamesGrid.appendChild(card);
+            });
+        }
+
+        // ------------------------------------------------------------
+        // Select modal (difficulty + mode)
+        // ------------------------------------------------------------
+        function openSelectModal(game) {
+            selectedGame = game;
+            selectedDifficulty = 'medium';
+            selectedMode = game.supportsAI ? 'ai' : 'mp';
+            selectTitle.textContent = game.name;
+            selectIcon.textContent = game.icon;
+            selectIcon.style.background = `linear-gradient(135deg, ${game.color}44, ${game.color}18)`;
+            selectIcon.style.borderColor = `${game.color}66`;
+            selectStatus.textContent = '';
+            selectStatus.className = 'field-status';
+
+            // Difficulty buttons
+            difficultyGroup.innerHTML = '';
+            game.difficulties.forEach(d => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'choice-btn' + (d === selectedDifficulty ? ' active' : '');
+                btn.textContent = d.charAt(0).toUpperCase() + d.slice(1);
+                btn.dataset.value = d;
+                btn.addEventListener('click', () => {
+                    selectedDifficulty = d;
+                    difficultyGroup.querySelectorAll('.choice-btn').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                });
+                difficultyGroup.appendChild(btn);
+            });
+
+            // Mode buttons
+            modeGroup.innerHTML = '';
+            if (game.supportsAI) {
+                const aiBtn = document.createElement('button');
+                aiBtn.type = 'button';
+                aiBtn.className = 'choice-btn' + (selectedMode === 'ai' ? ' active' : '');
+                aiBtn.innerHTML = '🤖 Play vs AI';
+                aiBtn.dataset.value = 'ai';
+                aiBtn.addEventListener('click', () => {
+                    selectedMode = 'ai';
+                    modeGroup.querySelectorAll('.choice-btn').forEach(b => b.classList.remove('active'));
+                    aiBtn.classList.add('active');
+                });
+                modeGroup.appendChild(aiBtn);
+            }
+            if (game.supportsMP) {
+                const mpBtn = document.createElement('button');
+                mpBtn.type = 'button';
+                mpBtn.className = 'choice-btn' + (selectedMode === 'mp' ? ' active' : '');
+                mpBtn.innerHTML = '👥 Multiplayer';
+                mpBtn.dataset.value = 'mp';
+                mpBtn.addEventListener('click', () => {
+                    selectedMode = 'mp';
+                    modeGroup.querySelectorAll('.choice-btn').forEach(b => b.classList.remove('active'));
+                    mpBtn.classList.add('active');
+                });
+                modeGroup.appendChild(mpBtn);
+            }
+
+            selectBackdrop.classList.add('open');
+            selectPanel.classList.add('open');
+        }
+
+        function closeSelectModal() {
+            selectBackdrop.classList.remove('open');
+            selectPanel.classList.remove('open');
+        }
+        selectCloseBtn.addEventListener('click', closeSelectModal);
+        selectBackdrop.addEventListener('click', closeSelectModal);
+
+        startGameBtn.addEventListener('click', async () => {
+            if (!selectedGame) return;
+            selectStatus.textContent = '';
+            startGameBtn.disabled = true;
+            try {
+                if (selectedMode === 'ai') {
+                    closeSelectModal();
+                    startAIGame(selectedGame, selectedDifficulty);
+                } else {
+                    await createMultiplayerRoom(selectedGame, selectedDifficulty);
+                }
+            } catch (err) {
+                console.error(err);
+                selectStatus.textContent = 'Could not start: ' + (err.message || err.code);
+                selectStatus.className = 'field-status error';
+            } finally {
+                startGameBtn.disabled = false;
+            }
+        });
+
+        // ------------------------------------------------------------
+        // Multiplayer room creation & joining
+        // ------------------------------------------------------------
+        // Firestore rejects arrays nested directly inside other arrays. Encode nested arrays
+        // as tagged map objects at the database boundary, then restore them on reads.
+        function encodeFirestoreArrays(value) {
+            if (Array.isArray(value)) {
+                return value.map(item => Array.isArray(item)
+                    ? { __apolloArray: encodeFirestoreArrays(item) }
+                    : encodeFirestoreArrays(item));
+            }
+            if (value && typeof value === 'object' && !(value instanceof Date) && typeof value.toDate !== 'function') {
+                const out = {};
+                for (const [key, item] of Object.entries(value)) out[key] = encodeFirestoreArrays(item);
+                return out;
+            }
+            return value;
+        }
+        function decodeFirestoreArrays(value) {
+            if (Array.isArray(value)) return value.map(decodeFirestoreArrays);
+            if (value && typeof value === 'object') {
+                if (Object.keys(value).length === 1 && Array.isArray(value.__apolloArray)) return decodeFirestoreArrays(value.__apolloArray);
+                const out = {};
+                for (const [key, item] of Object.entries(value)) out[key] = decodeFirestoreArrays(item);
+                return out;
+            }
+            return value;
+        }
+
+        async function createMultiplayerRoom(game, difficulty) {
+            const code = makeCode(6);
+            const room = {
+                code,
+                gameId: game.id,
+                gameName: game.name,
+                difficulty,
+                host: currentUsername,
+                hostKey: keyOf(currentUsername),
+                hostDisplay: currentDisplayName || currentUsername,
+                guest: null,
+                guestKey: null,
+                guestDisplay: null,
+                status: 'waiting', // waiting | ready | playing | finished
+                createdAt: serverTimestamp(),
+                state: initGameState(game.id, difficulty, true)
+            };
+            await setDoc(doc(gameRoomsCollection, code), { ...room, state: encodeFirestoreArrays(room.state) });
+            activeRoomId = code;
+            isHost = true;
+            mySymbol = game.id === 'ttt' || game.id === 'c4' ? 'X' : 'P1';
+            closeSelectModal();
+            openShareLobby(room);
+            listenToRoom(code);
+        }
+
+        async function joinRoomByCode(code) {
+            const clean = (code || '').trim().toUpperCase();
+            if (!clean) {
+                joinStatus.textContent = 'Enter a room code.';
+                joinStatus.className = 'field-status error';
+                return;
+            }
+            joinStatus.textContent = 'Looking up room…';
+            try {
+                const snap = await getDoc(doc(db, "gameRooms", clean));
+                if (!snap.exists()) {
+                    joinStatus.textContent = 'No room found with that code.';
+                    joinStatus.className = 'field-status error';
+                    return;
+                }
+                const room = { id: snap.id, ...decodeFirestoreArrays(snap.data()) };
+                if (room.status !== 'waiting') {
+                    joinStatus.textContent = 'This room is already full or finished.';
+                    joinStatus.className = 'field-status error';
+                    return;
+                }
+                if (keyOf(room.host) === keyOf(currentUsername)) {
+                    joinStatus.textContent = 'You are already the host of this room.';
+                    joinStatus.className = 'field-status error';
+                    return;
+                }
+                // Join
+                await updateDoc(doc(db, "gameRooms", clean), {
+                    guest: currentUsername,
+                    guestKey: keyOf(currentUsername),
+                    guestDisplay: currentDisplayName || currentUsername,
+                    status: 'ready'
+                });
+                activeRoomId = clean;
+                isHost = false;
+                mySymbol = room.gameId === 'ttt' || room.gameId === 'c4' ? 'O' : 'P2';
+                joinStatus.textContent = '';
+                openShareLobby({ ...room, guest: currentUsername, guestDisplay: currentDisplayName, status: 'ready' });
+                listenToRoom(clean);
+            } catch (err) {
+                console.error(err);
+                joinStatus.textContent = 'Could not join: ' + (err.message || err.code);
+                joinStatus.className = 'field-status error';
+            }
+        }
+
+        joinCodeBtn.addEventListener('click', () => joinRoomByCode(joinCodeInput.value));
+
+        function listenToRoom(code) {
+            if (activeRoomUnsub) activeRoomUnsub();
+            activeRoomUnsub = onSnapshot(doc(db, "gameRooms", code), (snap) => {
+                if (!snap.exists()) {
+                    showError('Room was closed.');
+                    leaveRoom();
+                    return;
+                }
+                const room = { id: snap.id, ...decodeFirestoreArrays(snap.data()) };
+                updateLobbyUI(room);
+                if (room.status === 'ready' && room.guest) {
+                    // Both present — auto-start after a short moment if host
+                    if (isHost && room.status === 'ready') {
+                        // Host triggers the start
+                        setTimeout(async () => {
+                            try {
+                                await updateDoc(doc(db, "gameRooms", code), { status: 'playing' });
+                            } catch (e) {}
+                        }, 800);
+                    }
+                }
+                if (room.status === 'playing') {
+                    gameState = room.state || initGameState(room.gameId, room.difficulty, true);
+                    closeShareLobby();
+                    startMultiplayerGame(room);
+                }
+                if (room.status === 'finished') {
+                    gameState = room.state;
+                    renderCurrentGame(room);
+                }
+            }, (err) => {
+                console.error('[Games] room listener', err);
+                showError('Lost connection to room.');
+            });
+        }
+
+        function updateLobbyUI(room) {
+            shareCodeDisplay.textContent = room.code || activeRoomId;
+            const link = `${SITE_BASE}/games.html?room=${encodeURIComponent(room.code || activeRoomId)}`;
+            shareLinkAnchor.textContent = link;
+            shareLinkAnchor.href = link;
+
+            lobbyPlayersEl.innerHTML = '';
+            const hostRow = document.createElement('div');
+            hostRow.className = 'lobby-player';
+            hostRow.innerHTML = `<span class="lp-badge host">Host</span><span>${formatUserTag(room.hostDisplay, room.host)}</span>`;
+            lobbyPlayersEl.appendChild(hostRow);
+
+            if (room.guest) {
+                const guestRow = document.createElement('div');
+                guestRow.className = 'lobby-player';
+                guestRow.innerHTML = `<span class="lp-badge guest">Guest</span><span>${formatUserTag(room.guestDisplay, room.guest)}</span>`;
+                lobbyPlayersEl.appendChild(guestRow);
+                lobbyStatusText.textContent = 'Both players connected! Starting…';
+                lobbyStatusText.className = 'lobby-status ready';
+            } else {
+                lobbyStatusText.textContent = 'Waiting for opponent to join…';
+                lobbyStatusText.className = 'lobby-status waiting';
+            }
+        }
+
+        function openShareLobby(room) {
+            updateLobbyUI(room);
+            shareBackdrop.classList.add('open');
+            sharePanel.classList.add('open');
+            showView(viewLobby);
+        }
+        function closeShareLobby() {
+            shareBackdrop.classList.remove('open');
+            sharePanel.classList.remove('open');
+        }
+        shareCloseBtn.addEventListener('click', () => { closeShareLobby(); showView(viewLobby); });
+        shareBackdrop.addEventListener('click', (e) => {
+            if (e.target === shareBackdrop) {/* keep open while in lobby */}
+        });
+        shareCopyCodeBtn.addEventListener('click', async () => {
+            try {
+                await navigator.clipboard.writeText(shareCodeDisplay.textContent);
+                shareCopyCodeBtn.textContent = 'Copied!';
+                setTimeout(() => shareCopyCodeBtn.textContent = 'Copy Code', 1400);
+            } catch (e) {
+                shareCopyCodeBtn.textContent = 'Copy failed';
+                setTimeout(() => shareCopyCodeBtn.textContent = 'Copy Code', 1400);
+            }
+        });
+        shareCopyLinkBtn.addEventListener('click', async () => {
+            try {
+                await navigator.clipboard.writeText(shareLinkAnchor.href);
+                shareCopyLinkBtn.textContent = 'Copied!';
+                setTimeout(() => shareCopyLinkBtn.textContent = 'Copy Link', 1400);
+            } catch (e) {
+                shareCopyLinkBtn.textContent = 'Copy failed';
+                setTimeout(() => shareCopyLinkBtn.textContent = 'Copy Link', 1400);
+            }
+        });
+        lobbyLeaveBtn.addEventListener('click', leaveRoom);
+
+        // Friends + direct-message sharing (same chat collection/schema as Quiz).
+        const shareSendDmBtn = document.getElementById('share-send-dm-btn');
+        const shareDmStatus = document.getElementById('share-dm-status');
+        const dmBackdrop = document.getElementById('dm-backdrop');
+        const dmPanel = document.getElementById('dm-panel');
+        const dmCloseBtn = document.getElementById('dm-close-btn');
+        const dmFriendsList = document.getElementById('dm-friends-list');
+
+        function getChatId(u1, u2) { return [keyOf(u1), keyOf(u2)].sort().join('__'); }
+        function listenFriends() {
+            if (!currentUsername) return;
+            if (friendsUnsub) friendsUnsub();
+            friendsUnsub = onSnapshot(collection(db, 'users', currentUsername, 'friends'), snap => {
+                friendsMap.clear();
+                snap.forEach(d => {
+                    const data = d.data() || {};
+                    friendsMap.set(keyOf(d.id), { username: data.username || d.id, displayName: data.displayName || data.username || d.id, pfp: data.pfp || null });
+                });
+            }, err => console.warn('[Games] friends listener:', err));
+        }
+        function openDmPicker() {
+            if (!activeRoomId) return;
+            if (!friendsMap.size) {
+                shareDmStatus.textContent = "You don't have any friends to send this to yet.";
+                shareDmStatus.className = 'field-status error';
+                return;
+            }
+            dmFriendsList.innerHTML = '';
+            [...friendsMap.values()].sort((a,b) => (a.displayName || a.username).localeCompare(b.displayName || b.username)).forEach(friend => {
+                const row = document.createElement('div'); row.className = 'modal-user-row';
+                const avatar = document.createElement('div'); avatar.className = 'contact-avatar';
+                const img = document.createElement('img'); img.alt = ''; img.src = friend.pfp || DEFAULT_PFP;
+                const fallback = document.createElement('span'); fallback.className = 'contact-avatar-fallback'; fallback.textContent = (friend.displayName || friend.username).charAt(0).toUpperCase();
+                img.onerror = () => { img.style.display = 'none'; fallback.style.display = 'flex'; };
+                avatar.append(img, fallback);
+                const label = document.createElement('div'); label.className = 'contact-text';
+                label.innerHTML = `<div class="ct-name">${formatUserTag(friend.displayName, friend.username)}</div>`;
+                const send = document.createElement('button'); send.type = 'button'; send.className = 'btn btn-primary small'; send.textContent = 'Send';
+                send.addEventListener('click', () => sendGameToDm(friend.username, send));
+                row.append(avatar, label, send); dmFriendsList.appendChild(row);
+            });
+            dmBackdrop.classList.add('open'); dmPanel.classList.add('open');
+        }
+        async function sendGameToDm(friendUsername, button) {
+            if (!activeRoomId || !currentUsername) return;
+            const link = `${SITE_BASE}/games.html?room=${encodeURIComponent(activeRoomId)}`;
+            button.disabled = true; button.textContent = 'Sending…';
+            try {
+                await addDoc(collection(db, 'chats', getChatId(currentUsername, friendUsername), 'messages'), {
+                    from: currentUsername, fromKey: keyOf(currentUsername), fromDisplay: currentDisplayName || currentUsername, fromPfp: null,
+                    to: friendUsername, toKey: keyOf(friendUsername), text: link, gameRoomCode: activeRoomId, gameLink: link, status: 'sent', createdAt: serverTimestamp()
+                });
+                dmBackdrop.classList.remove('open'); dmPanel.classList.remove('open');
+                shareDmStatus.textContent = `Game link sent to @${friendUsername} in DMs!`; shareDmStatus.className = 'field-status success';
+            } catch (err) {
+                button.disabled = false; button.textContent = 'Send';
+                shareDmStatus.textContent = 'Could not send game in DM: ' + (err.message || err.code); shareDmStatus.className = 'field-status error';
+            }
+        }
+        shareSendDmBtn.addEventListener('click', openDmPicker);
+        dmCloseBtn.addEventListener('click', () => { dmBackdrop.classList.remove('open'); dmPanel.classList.remove('open'); });
+        dmBackdrop.addEventListener('click', e => { if (e.target === dmBackdrop) { dmBackdrop.classList.remove('open'); dmPanel.classList.remove('open'); } });
+
+        async function leaveRoom() {
+            if (activeRoomUnsub) { activeRoomUnsub(); activeRoomUnsub = null; }
+            if (activeRoomId && isHost) {
+                try { await deleteDoc(doc(db, "gameRooms", activeRoomId)); } catch (e) {}
+            } else if (activeRoomId && !isHost) {
+                try {
+                    await updateDoc(doc(db, "gameRooms", activeRoomId), {
+                        guest: null, guestKey: null, guestDisplay: null, status: 'waiting'
+                    });
+                } catch (e) {}
+            }
+            activeRoomId = null;
+            isHost = false;
+            mySymbol = null;
+            gameState = null;
+            closeShareLobby();
+            showView(viewHome);
+        }
+
+        // ------------------------------------------------------------
+        // Game state helpers
+        // ------------------------------------------------------------
+        function initGameState(gameId, difficulty, forMP) {
+            if (gameId === 'ttt') {
+                return { board: Array(9).fill(null), turn: 'X', winner: null, moves: 0 };
+            }
+            if (gameId === 'c4') {
+                return { board: Array(6).fill(null).map(() => Array(7).fill(null)), turn: 'X', winner: null, moves: 0 };
+            }
+            if (gameId === 'wordle') {
+                const list = WORD_LISTS[difficulty] || WORD_LISTS.medium;
+                const word = list[Math.floor(Math.random() * list.length)];
+                return {
+                    word,
+                    guesses: [],
+                    current: '',
+                    maxGuesses: 6,
+                    status: 'playing', // playing | won | lost
+                    difficulty
+                };
+            }
+            if (gameId === 'rps') {
+                return {
+                    scores: { X: 0, O: 0 },
+                    round: 1,
+                    maxRounds: 5,
+                    last: { X: null, O: null },
+                    history: [],
+                    winner: null
+                };
+            }
+            if (gameId === 'memory') {
+                const pairs = difficulty === 'easy' ? 6 : difficulty === 'hard' ? 12 : 8;
+                const icons = ['🚀','🌙','⭐','🪐','🛸','☄️','🌌','🔭','👨‍🚀','🛰️','🌍','☀️','💫','👾','🔋','📡'];
+                const selected = icons.slice(0, pairs);
+                const cards = [...selected, ...selected].sort(() => Math.random() - 0.5).map((icon, i) => ({
+                    id: i, icon, flipped: false, matched: false
+                }));
+                return { cards, flipped: [], matches: 0, totalPairs: pairs, turns: 0, winner: null, turn: 'P1' };
+            }
+            return {};
+        }
+
+        // ------------------------------------------------------------
+        // AI Game start
+        // ------------------------------------------------------------
+        function startAIGame(game, difficulty) {
+            activeRoomId = null;
+            isHost = true;
+            mySymbol = 'X';
+            gameState = initGameState(game.id, difficulty, false);
+            gameTitleEl.textContent = game.name + ' · vs AI';
+            gameMetaEl.textContent = `Difficulty: ${difficulty.charAt(0).toUpperCase() + difficulty.slice(1)}`;
+            gameRematchBtn.classList.remove('hidden');
+            gameRematchBtn.onclick = () => startAIGame(game, difficulty);
+            showView(viewGame);
+            renderCurrentGame({ gameId: game.id, difficulty, state: gameState, mode: 'ai' });
+        }
+
+        function startMultiplayerGame(room) {
+            gameTitleEl.textContent = room.gameName || selectedGame?.name || 'Game';
+            gameMetaEl.innerHTML = `vs ${formatUserTag(isHost ? room.guestDisplay : room.hostDisplay, isHost ? room.guest : room.host)} · ${room.difficulty}`;
+            gameRematchBtn.classList.add('hidden');
+            showView(viewGame);
+            renderCurrentGame(room);
+        }
+
+        // ------------------------------------------------------------
+        // Rendering & interaction per game
+        // ------------------------------------------------------------
+        function renderCurrentGame(roomOrMeta) {
+            const gameId = roomOrMeta.gameId || selectedGame?.id;
+            const state = roomOrMeta.state || gameState;
+            gameState = state;
+            gameBoardEl.innerHTML = '';
+            gameStatusEl.textContent = '';
+            gameStatusEl.className = 'game-status';
+
+            if (gameId === 'ttt') renderTTT(state, roomOrMeta);
+            else if (gameId === 'c4') renderC4(state, roomOrMeta);
+            else if (gameId === 'wordle') renderWordle(state, roomOrMeta);
+            else if (gameId === 'rps') renderRPS(state, roomOrMeta);
+            else if (gameId === 'memory') renderMemory(state, roomOrMeta);
+        }
+
+        // ---- Tic-Tac-Toe ----
+        function renderTTT(state, meta) {
+            const isAI = !activeRoomId;
+            const myTurn = isAI ? state.turn === 'X' : state.turn === mySymbol;
+            const boardEl = document.createElement('div');
+            boardEl.className = 'ttt-board';
+            state.board.forEach((cell, i) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'ttt-cell' + (cell ? ` filled ${cell.toLowerCase()}` : '');
+                btn.textContent = cell || '';
+                btn.disabled = !!cell || !!state.winner || !myTurn;
+                btn.addEventListener('click', () => handleTTTMove(i, meta));
+                boardEl.appendChild(btn);
+            });
+            gameBoardEl.appendChild(boardEl);
+
+            if (state.winner === 'draw') {
+                gameStatusEl.textContent = "It's a draw!";
+                gameStatusEl.className = 'game-status draw';
+            } else if (state.winner) {
+                const youWon = (isAI && state.winner === 'X') || (!isAI && state.winner === mySymbol);
+                gameStatusEl.textContent = youWon ? 'You win! 🎉' : (isAI ? 'AI wins' : 'Opponent wins');
+                gameStatusEl.className = 'game-status ' + (youWon ? 'win' : 'lose');
+            } else {
+                gameStatusEl.textContent = myTurn ? 'Your turn' : (isAI ? 'AI is thinking…' : "Opponent's turn");
+            }
+
+            if (isAI && state.turn === 'O' && !state.winner) {
+                setTimeout(() => aiTTTMove(meta), 450);
+            }
+        }
+
+        function handleTTTMove(idx, meta) {
+            if (gameState.board[idx] || gameState.winner) return;
+            const isAI = !activeRoomId;
+            if (isAI) {
+                if (gameState.turn !== 'X') return;
+                gameState.board[idx] = 'X';
+                gameState.moves++;
+                gameState.winner = checkTTTWinner(gameState.board);
+                if (!gameState.winner) gameState.turn = 'O';
+                renderCurrentGame({ ...meta, state: gameState, mode: 'ai' });
+            } else {
+                if (gameState.turn !== mySymbol) return;
+                gameState.board[idx] = mySymbol;
+                gameState.moves++;
+                gameState.winner = checkTTTWinner(gameState.board);
+                if (!gameState.winner) gameState.turn = mySymbol === 'X' ? 'O' : 'X';
+                pushStateToRoom(gameState);
+            }
+        }
+
+        function checkTTTWinner(board) {
+            const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+            for (const [a,b,c] of lines) {
+                if (board[a] && board[a] === board[b] && board[a] === board[c]) return board[a];
+            }
+            if (board.every(c => c)) return 'draw';
+            return null;
+        }
+
+        function aiTTTMove(meta) {
+            if (gameState.winner || gameState.turn !== 'O') return;
+            const diff = meta.difficulty || selectedDifficulty || 'medium';
+            let idx;
+            if (diff === 'easy') {
+                const empty = gameState.board.map((c,i) => c ? null : i).filter(x => x !== null);
+                idx = empty[Math.floor(Math.random() * empty.length)];
+            } else if (diff === 'medium') {
+                idx = tttFindWinningMove(gameState.board, 'O') ?? tttFindWinningMove(gameState.board, 'X') ?? randomEmpty(gameState.board);
+            } else {
+                idx = tttMinimax(gameState.board, 'O').index;
+            }
+            if (idx == null) return;
+            gameState.board[idx] = 'O';
+            gameState.moves++;
+            gameState.winner = checkTTTWinner(gameState.board);
+            if (!gameState.winner) gameState.turn = 'X';
+            renderCurrentGame({ ...meta, state: gameState, mode: 'ai' });
+        }
+
+        function tttFindWinningMove(board, player) {
+            for (let i = 0; i < 9; i++) {
+                if (!board[i]) {
+                    const copy = [...board];
+                    copy[i] = player;
+                    if (checkTTTWinner(copy) === player) return i;
+                }
+            }
+            return null;
+        }
+        function randomEmpty(board) {
+            const empty = board.map((c,i) => c ? null : i).filter(x => x !== null);
+            return empty[Math.floor(Math.random() * empty.length)];
+        }
+        function tttMinimax(board, player) {
+            const winner = checkTTTWinner(board);
+            if (winner === 'O') return { score: 10 };
+            if (winner === 'X') return { score: -10 };
+            if (winner === 'draw') return { score: 0 };
+            const moves = [];
+            for (let i = 0; i < 9; i++) {
+                if (!board[i]) {
+                    const copy = [...board];
+                    copy[i] = player;
+                    const result = tttMinimax(copy, player === 'O' ? 'X' : 'O');
+                    moves.push({ index: i, score: result.score });
+                }
+            }
+            if (player === 'O') return moves.reduce((best, m) => m.score > best.score ? m : best);
+            return moves.reduce((best, m) => m.score < best.score ? m : best);
+        }
+
+        // ---- Connect Four ----
+        function renderC4(state, meta) {
+            const isAI = !activeRoomId;
+            const myTurn = isAI ? state.turn === 'X' : state.turn === mySymbol;
+            const boardEl = document.createElement('div');
+            boardEl.className = 'c4-board';
+            // column buttons
+            const cols = document.createElement('div');
+            cols.className = 'c4-cols';
+            for (let c = 0; c < 7; c++) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'c4-drop';
+                btn.textContent = '▼';
+                btn.disabled = !myTurn || !!state.winner || state.board[0][c] !== null;
+                btn.addEventListener('click', () => handleC4Move(c, meta));
+                cols.appendChild(btn);
+            }
+            boardEl.appendChild(cols);
+            const grid = document.createElement('div');
+            grid.className = 'c4-grid';
+            for (let r = 0; r < 6; r++) {
+                for (let c = 0; c < 7; c++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'c4-cell' + (state.board[r][c] ? ` ${state.board[r][c].toLowerCase()}` : '');
+                    grid.appendChild(cell);
+                }
+            }
+            boardEl.appendChild(grid);
+            gameBoardEl.appendChild(boardEl);
+
+            if (state.winner === 'draw') {
+                gameStatusEl.textContent = "It's a draw!";
+                gameStatusEl.className = 'game-status draw';
+            } else if (state.winner) {
+                const youWon = (isAI && state.winner === 'X') || (!isAI && state.winner === mySymbol);
+                gameStatusEl.textContent = youWon ? 'You win! 🎉' : (isAI ? 'AI wins' : 'Opponent wins');
+                gameStatusEl.className = 'game-status ' + (youWon ? 'win' : 'lose');
+            } else {
+                gameStatusEl.textContent = myTurn ? 'Your turn — drop a disc' : (isAI ? 'AI is thinking…' : "Opponent's turn");
+            }
+
+            if (isAI && state.turn === 'O' && !state.winner) {
+                setTimeout(() => aiC4Move(meta), 500);
+            }
+        }
+
+        function handleC4Move(col, meta) {
+            if (gameState.winner) return;
+            const isAI = !activeRoomId;
+            if (isAI && gameState.turn !== 'X') return;
+            if (!isAI && gameState.turn !== mySymbol) return;
+            const row = dropC4(gameState.board, col, isAI ? 'X' : mySymbol);
+            if (row < 0) return;
+            gameState.moves++;
+            gameState.winner = checkC4Winner(gameState.board);
+            if (!gameState.winner) gameState.turn = (isAI ? 'O' : (mySymbol === 'X' ? 'O' : 'X'));
+            if (isAI) renderCurrentGame({ ...meta, state: gameState, mode: 'ai' });
+            else pushStateToRoom(gameState);
+        }
+
+        function dropC4(board, col, player) {
+            for (let r = 5; r >= 0; r--) {
+                if (board[r][col] === null) {
+                    board[r][col] = player;
+                    return r;
+                }
+            }
+            return -1;
+        }
+
+        function checkC4Winner(board) {
+            const dirs = [[0,1],[1,0],[1,1],[1,-1]];
+            for (let r = 0; r < 6; r++) {
+                for (let c = 0; c < 7; c++) {
+                    const p = board[r][c];
+                    if (!p) continue;
+                    for (const [dr, dc] of dirs) {
+                        let ok = true;
+                        for (let k = 1; k < 4; k++) {
+                            const nr = r + dr * k, nc = c + dc * k;
+                            if (nr < 0 || nr >= 6 || nc < 0 || nc >= 7 || board[nr][nc] !== p) { ok = false; break; }
+                        }
+                        if (ok) return p;
+                    }
+                }
+            }
+            if (board[0].every(c => c !== null)) return 'draw';
+            return null;
+        }
+
+        function aiC4Move(meta) {
+            if (gameState.winner || gameState.turn !== 'O') return;
+            const diff = meta.difficulty || selectedDifficulty || 'medium';
+            let col;
+            const valid = [];
+            for (let c = 0; c < 7; c++) if (gameState.board[0][c] === null) valid.push(c);
+            if (!valid.length) return;
+            if (diff === 'easy') {
+                col = valid[Math.floor(Math.random() * valid.length)];
+            } else {
+                // Prefer winning / blocking
+                col = c4FindBest(gameState.board, 'O') ?? c4FindBest(gameState.board, 'X') ?? valid[Math.floor(Math.random() * valid.length)];
+            }
+            dropC4(gameState.board, col, 'O');
+            gameState.moves++;
+            gameState.winner = checkC4Winner(gameState.board);
+            if (!gameState.winner) gameState.turn = 'X';
+            renderCurrentGame({ ...meta, state: gameState, mode: 'ai' });
+        }
+
+        function c4FindBest(board, player) {
+            for (let c = 0; c < 7; c++) {
+                if (board[0][c] !== null) continue;
+                const copy = board.map(row => [...row]);
+                dropC4(copy, c, player);
+                if (checkC4Winner(copy) === player) return c;
+            }
+            return null;
+        }
+
+        // ---- Wordle ----
+        function renderWordle(state, meta) {
+            const isAI = !activeRoomId; // Wordle is solo or shared-word multiplayer race
+            const wrap = document.createElement('div');
+            wrap.className = 'wordle-wrap';
+
+            // Grid of guesses
+            const grid = document.createElement('div');
+            grid.className = 'wordle-grid';
+            for (let g = 0; g < state.maxGuesses; g++) {
+                const row = document.createElement('div');
+                row.className = 'wordle-row';
+                const guess = state.guesses[g] || (g === state.guesses.length ? state.current : '');
+                const results = state.guesses[g] ? scoreWordleGuess(state.guesses[g], state.word) : null;
+                for (let i = 0; i < 5; i++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'wordle-cell';
+                    if (results) cell.classList.add(results[i]);
+                    else if (g === state.guesses.length && i < state.current.length) cell.classList.add('filled');
+                    cell.textContent = (guess[i] || '').toUpperCase();
+                    row.appendChild(cell);
+                }
+                grid.appendChild(row);
+            }
+            wrap.appendChild(grid);
+
+            // Keyboard
+            if (state.status === 'playing') {
+                const kb = document.createElement('div');
+                kb.className = 'wordle-kb';
+                const rows = ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'];
+                rows.forEach((r, ri) => {
+                    const rowEl = document.createElement('div');
+                    rowEl.className = 'wordle-kb-row';
+                    if (ri === 2) {
+                        const enter = document.createElement('button');
+                        enter.type = 'button';
+                        enter.className = 'kb-key wide';
+                        enter.textContent = 'Enter';
+                        enter.addEventListener('click', () => submitWordleGuess(meta));
+                        rowEl.appendChild(enter);
+                    }
+                    for (const ch of r) {
+                        const key = document.createElement('button');
+                        key.type = 'button';
+                        key.className = 'kb-key';
+                        key.textContent = ch;
+                        key.addEventListener('click', () => typeWordle(ch, meta));
+                        rowEl.appendChild(key);
+                    }
+                    if (ri === 2) {
+                        const del = document.createElement('button');
+                        del.type = 'button';
+                        del.className = 'kb-key wide';
+                        del.textContent = '⌫';
+                        del.addEventListener('click', () => backspaceWordle(meta));
+                        rowEl.appendChild(del);
+                    }
+                    kb.appendChild(rowEl);
+                });
+                wrap.appendChild(kb);
+            }
+
+            gameBoardEl.appendChild(wrap);
+
+            if (state.status === 'won') {
+                gameStatusEl.textContent = `You got it in ${state.guesses.length}! 🎉`;
+                gameStatusEl.className = 'game-status win';
+            } else if (state.status === 'lost') {
+                gameStatusEl.textContent = `The word was ${state.word}`;
+                gameStatusEl.className = 'game-status lose';
+            } else {
+                gameStatusEl.textContent = `Guess ${state.guesses.length + 1} of ${state.maxGuesses}`;
+            }
+        }
+
+        function scoreWordleGuess(guess, word) {
+            const res = Array(5).fill('absent');
+            const w = word.split('');
+            const g = guess.toUpperCase().split('');
+            // first pass: correct
+            for (let i = 0; i < 5; i++) {
+                if (g[i] === w[i]) { res[i] = 'correct'; w[i] = null; g[i] = null; }
+            }
+            for (let i = 0; i < 5; i++) {
+                if (g[i] == null) continue;
+                const idx = w.indexOf(g[i]);
+                if (idx >= 0) { res[i] = 'present'; w[idx] = null; }
+            }
+            return res;
+        }
+
+        function typeWordle(ch, meta) {
+            if (gameState.status !== 'playing' || gameState.current.length >= 5) return;
+            gameState.current += ch;
+            renderCurrentGame({ ...meta, state: gameState });
+        }
+        function backspaceWordle(meta) {
+            if (gameState.status !== 'playing') return;
+            gameState.current = gameState.current.slice(0, -1);
+            renderCurrentGame({ ...meta, state: gameState });
+        }
+        function submitWordleGuess(meta) {
+            if (gameState.status !== 'playing' || gameState.current.length !== 5) return;
+            const guess = gameState.current.toUpperCase();
+            gameState.guesses.push(guess);
+            gameState.current = '';
+            if (guess === gameState.word) gameState.status = 'won';
+            else if (gameState.guesses.length >= gameState.maxGuesses) gameState.status = 'lost';
+            if (activeRoomId) pushStateToRoom(gameState);
+            else renderCurrentGame({ ...meta, state: gameState });
+        }
+
+        // keyboard support for Wordle
+        window.addEventListener('keydown', (e) => {
+            if (!gameState || selectedGame?.id !== 'wordle' && !(gameState.word)) return;
+            if (document.querySelector('#view-game.hidden')) return;
+            if (e.key === 'Enter') submitWordleGuess({ gameId: 'wordle', state: gameState });
+            else if (e.key === 'Backspace') backspaceWordle({ gameId: 'wordle', state: gameState });
+            else if (/^[a-zA-Z]$/.test(e.key)) typeWordle(e.key.toUpperCase(), { gameId: 'wordle', state: gameState });
+        });
+
+        // ---- Rock Paper Scissors ----
+        function renderRPS(state, meta) {
+            const isAI = !activeRoomId;
+            const wrap = document.createElement('div');
+            wrap.className = 'rps-wrap';
+
+            const score = document.createElement('div');
+            score.className = 'rps-score';
+            score.innerHTML = `
+                <div><span class="rps-label">You</span><b>${state.scores[isAI ? 'X' : mySymbol] || 0}</b></div>
+                <div class="rps-round">Round ${state.round} / ${state.maxRounds}</div>
+                <div><span class="rps-label">${isAI ? 'AI' : 'Opp'}</span><b>${state.scores[isAI ? 'O' : (mySymbol === 'X' ? 'O' : 'X')] || 0}</b></div>
+            `;
+            wrap.appendChild(score);
+
+            if (state.winner) {
+                const youWon = (isAI && state.winner === 'X') || (!isAI && state.winner === mySymbol);
+                gameStatusEl.textContent = youWon ? 'You win the match! 🎉' : (isAI ? 'AI wins the match' : 'Opponent wins the match');
+                gameStatusEl.className = 'game-status ' + (youWon ? 'win' : 'lose');
+            } else {
+                const choices = document.createElement('div');
+                choices.className = 'rps-choices';
+                ['rock', 'paper', 'scissors'].forEach(c => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'rps-btn';
+                    btn.innerHTML = c === 'rock' ? '✊' : c === 'paper' ? '✋' : '✌';
+                    btn.title = c;
+                    const alreadyChose = isAI ? state.last.X : state.last[mySymbol];
+                    btn.disabled = !!alreadyChose || !!state.winner;
+                    btn.addEventListener('click', () => handleRPSChoice(c, meta));
+                    choices.appendChild(btn);
+                });
+                wrap.appendChild(choices);
+
+                if (state.last.X && state.last.O) {
+                    const reveal = document.createElement('div');
+                    reveal.className = 'rps-reveal';
+                    reveal.textContent = `You: ${state.last[isAI ? 'X' : mySymbol]} · ${isAI ? 'AI' : 'Opp'}: ${state.last[isAI ? 'O' : (mySymbol === 'X' ? 'O' : 'X')]}`;
+                    wrap.appendChild(reveal);
+                }
+            }
+            gameBoardEl.appendChild(wrap);
+            if (!state.winner) {
+                const meChose = isAI ? state.last.X : state.last[mySymbol];
+                gameStatusEl.textContent = meChose ? 'Waiting for opponent…' : 'Choose your move';
+            }
+        }
+
+        function handleRPSChoice(choice, meta) {
+            const isAI = !activeRoomId;
+            if (isAI) {
+                if (gameState.last.X) return;
+                gameState.last.X = choice;
+                // AI chooses
+                const opts = ['rock', 'paper', 'scissors'];
+                let aiChoice;
+                const diff = meta.difficulty || 'medium';
+                if (diff === 'easy') aiChoice = opts[Math.floor(Math.random() * 3)];
+                else if (diff === 'hard') {
+                    // beat player
+                    aiChoice = choice === 'rock' ? 'paper' : choice === 'paper' ? 'scissors' : 'rock';
+                } else {
+                    aiChoice = opts[Math.floor(Math.random() * 3)];
+                }
+                gameState.last.O = aiChoice;
+                resolveRPSRound(meta);
+            } else {
+                if (gameState.last[mySymbol]) return;
+                gameState.last[mySymbol] = choice;
+                pushStateToRoom(gameState);
+                // if both have chosen, resolve
+                if (gameState.last.X && gameState.last.O) {
+                    // resolution happens on both clients via state
+                    setTimeout(() => {
+                        if (gameState.last.X && gameState.last.O && !gameState._resolved) {
+                            gameState._resolved = true;
+                            resolveRPSRound({ ...meta, state: gameState });
+                        }
+                    }, 300);
+                }
+            }
+        }
+
+        function resolveRPSRound(meta) {
+            const a = gameState.last.X;
+            const b = gameState.last.O;
+            let winner = null;
+            if (a === b) winner = 'draw';
+            else if ((a === 'rock' && b === 'scissors') || (a === 'paper' && b === 'rock') || (a === 'scissors' && b === 'paper')) winner = 'X';
+            else winner = 'O';
+            gameState.history.push({ X: a, O: b, winner });
+            if (winner === 'X') gameState.scores.X++;
+            if (winner === 'O') gameState.scores.O++;
+            gameState.round++;
+            gameState.last = { X: null, O: null };
+            gameState._resolved = false;
+            if (gameState.scores.X >= 3 || gameState.scores.O >= 3 || gameState.round > gameState.maxRounds) {
+                gameState.winner = gameState.scores.X > gameState.scores.O ? 'X' : gameState.scores.O > gameState.scores.X ? 'O' : 'draw';
+            }
+            if (activeRoomId) pushStateToRoom(gameState);
+            else renderCurrentGame({ ...meta, state: gameState, mode: 'ai' });
+        }
+
+        // ---- Memory ----
+        function renderMemory(state, meta) {
+            const isAI = !activeRoomId;
+            const myTurn = isAI || state.turn === (isHost ? 'P1' : 'P2');
+            const grid = document.createElement('div');
+            grid.className = 'memory-grid';
+            grid.style.setProperty('--cols', Math.ceil(Math.sqrt(state.cards.length * 2) / 1.5) || 4);
+            state.cards.forEach((card, i) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'memory-card' + (card.flipped || card.matched ? ' flipped' : '') + (card.matched ? ' matched' : '');
+                btn.innerHTML = `<span class="front">?</span><span class="back">${card.icon}</span>`;
+                btn.disabled = card.flipped || card.matched || !myTurn || state.flipped.length >= 2 || !!state.winner;
+                btn.addEventListener('click', () => handleMemoryFlip(i, meta));
+                grid.appendChild(btn);
+            });
+            gameBoardEl.appendChild(grid);
+            if (state.winner) {
+                gameStatusEl.textContent = state.winner === 'draw' ? "It's a draw!" : (state.winner === (isHost ? 'P1' : 'P2') ? 'You win! 🎉' : 'Opponent wins');
+                gameStatusEl.className = 'game-status ' + (state.winner === (isHost ? 'P1' : 'P2') ? 'win' : 'lose');
+            } else {
+                gameStatusEl.textContent = `Matches: ${state.matches}/${state.totalPairs} · ${myTurn ? 'Your turn' : "Opponent's turn"}`;
+            }
+        }
+
+        function handleMemoryFlip(idx, meta) {
+            const card = gameState.cards[idx];
+            if (card.flipped || card.matched || gameState.flipped.length >= 2) return;
+            card.flipped = true;
+            gameState.flipped.push(idx);
+            if (activeRoomId) pushStateToRoom(gameState);
+            else renderCurrentGame({ ...meta, state: gameState });
+
+            if (gameState.flipped.length === 2) {
+                const [a, b] = gameState.flipped;
+                gameState.turns++;
+                setTimeout(() => {
+                    if (gameState.cards[a].icon === gameState.cards[b].icon) {
+                        gameState.cards[a].matched = true;
+                        gameState.cards[b].matched = true;
+                        gameState.matches++;
+                        if (gameState.matches >= gameState.totalPairs) {
+                            gameState.winner = gameState.turn; // simple: last mover wins, or could track scores
+                        }
+                    } else {
+                        gameState.cards[a].flipped = false;
+                        gameState.cards[b].flipped = false;
+                        if (activeRoomId) {
+                            gameState.turn = gameState.turn === 'P1' ? 'P2' : 'P1';
+                        }
+                    }
+                    gameState.flipped = [];
+                    if (activeRoomId) pushStateToRoom(gameState);
+                    else renderCurrentGame({ ...meta, state: gameState });
+                }, 700);
+            }
+        }
+
+        // ------------------------------------------------------------
+        // Sync state to Firestore for multiplayer
+        // ------------------------------------------------------------
+        async function pushStateToRoom(state) {
+            if (!activeRoomId) return;
+            try {
+                const payload = { state: encodeFirestoreArrays(state) };
+                if (state.winner) payload.status = 'finished';
+                await updateDoc(doc(db, "gameRooms", activeRoomId), payload);
+            } catch (err) {
+                console.error('[Games] push state', err);
+                showError('Could not sync move: ' + (err.message || err.code));
+            }
+        }
+
+        // ------------------------------------------------------------
+        // Game back / rematch
+        // ------------------------------------------------------------
+        gameBackBtn.addEventListener('click', () => {
+            if (activeRoomId) leaveRoom();
+            else {
+                gameState = null;
+                showView(viewHome);
+            }
+        });
+
+        // ------------------------------------------------------------
+        // Auth & init
+        // ------------------------------------------------------------
+        onAuthStateChanged(auth, async (user) => {
+            if (!user) {
+                window.location.href = '/index.html';
+                return;
+            }
+            currentUser = user;
+            try {
+                const { username, data } = await resolveMyUsername(user);
+                currentUsername = username;
+                currentDisplayName = user.displayName || data.displayName || username;
+                listenFriends();
+
+                loadingScreen.classList.add('hidden');
+                gamesRoot.classList.remove('hidden');
+
+                loadTabs();
+                renderGamesGrid();
+
+                // Deep link: ?room=CODE
+                const params = new URLSearchParams(window.location.search);
+                const roomCode = params.get('room') || params.get('code');
+                if (roomCode) {
+                    await joinRoomByCode(roomCode);
+                } else {
+                    showView(viewHome);
+                }
+            } catch (error) {
+                console.error('[Games] init error:', error);
+                currentUsername = user.email ? user.email.split('@')[0] : "User";
+                currentDisplayName = user.displayName || currentUsername;
+                listenFriends();
+                showError("Error loading games: " + (error.message || error.code));
+                loadingScreen.classList.add('hidden');
+                gamesRoot.classList.remove('hidden');
+                loadTabs();
+                renderGamesGrid();
+                showView(viewHome);
+            }
+        });
+
+        logoutBtn.addEventListener('click', async () => {
+            logoutBtn.disabled = true;
+            logoutBtn.textContent = "Signing out…";
+            try {
+                await signOut(auth);
+                window.location.href = '/index.html';
+            } catch (error) {
+                logoutBtn.disabled = false;
+                logoutBtn.textContent = "Sign Out";
+            }
+        });
+
+        // Sidebar
+        const sidebar = document.getElementById('sidebar');
+        const sidebarOverlay = document.getElementById('sidebar-overlay');
+        const hamburgerBtn = document.getElementById('hamburger-btn');
+        const MOBILE_BREAKPOINT = 860;
+        function isMobile() { return window.innerWidth <= MOBILE_BREAKPOINT; }
+        function setSidebar(open) {
+            if (open) {
+                sidebar.classList.add('open');
+                if (isMobile()) sidebarOverlay.classList.add('active');
+            } else {
+                sidebar.classList.remove('open');
+                sidebarOverlay.classList.remove('active');
+            }
+        }
+        function applyInitialSidebarState() { setSidebar(!isMobile()); }
+        applyInitialSidebarState();
+        hamburgerBtn.addEventListener('click', () => setSidebar(!sidebar.classList.contains('open')));
+        sidebarOverlay.addEventListener('click', () => setSidebar(false));
+        let lastIsMobile = isMobile();
+        window.addEventListener('resize', () => {
+            const nowMobile = isMobile();
+            if (nowMobile !== lastIsMobile) {
+                lastIsMobile = nowMobile;
+                applyInitialSidebarState();
+            }
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                if (selectPanel.classList.contains('open')) closeSelectModal();
+            }
+        });
+    </script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+        * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+        :root {
+            --bg-deep: #06070b;
+            --bg-panel: rgba(18, 19, 26, 0.86);
+            --bg-panel-2: rgba(24, 26, 36, 0.72);
+            --border-subtle: rgba(255, 255, 255, 0.08);
+            --border-hover: rgba(108, 140, 255, 0.28);
+            --text-primary: #f0f2f8;
+            --text-secondary: #8a8fa3;
+            --accent: #6c8cff;
+            --accent-2: #9b6cff;
+            --accent-glow: rgba(108, 140, 255, 0.25);
+            --danger: #ff5c6c;
+            --success: #4ade80;
+        }
+
+        html, body { width: 100%; height: 100%; overflow: hidden; }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg-deep);
+            color: var(--text-primary);
+            -webkit-font-smoothing: antialiased;
+            position: relative;
+        }
+
+        .stars, .stars-2 { position: fixed; inset: 0; z-index: 0; pointer-events: none; background-repeat: repeat; }
+        .stars {
+            background-image:
+                radial-gradient(1px 1px at 20px 30px, rgba(255,255,255,0.6), transparent),
+                radial-gradient(1px 1px at 80px 120px, rgba(255,255,255,0.4), transparent),
+                radial-gradient(1.5px 1.5px at 160px 60px, rgba(180,200,255,0.5), transparent),
+                radial-gradient(1px 1px at 240px 200px, rgba(255,255,255,0.35), transparent),
+                radial-gradient(1px 1px at 320px 90px, rgba(255,255,255,0.5), transparent),
+                radial-gradient(1.5px 1.5px at 400px 180px, rgba(200,180,255,0.45), transparent);
+            background-size: 480px 280px; opacity: 0.7;
+            animation: twinkle 6s ease-in-out infinite alternate;
+        }
+        .stars-2 {
+            background-image:
+                radial-gradient(1px 1px at 60px 160px, rgba(255,255,255,0.35), transparent),
+                radial-gradient(1px 1px at 140px 40px, rgba(255,255,255,0.5), transparent),
+                radial-gradient(1.5px 1.5px at 280px 240px, rgba(150,180,255,0.4), transparent),
+                radial-gradient(1px 1px at 360px 120px, rgba(255,255,255,0.3), transparent);
+            background-size: 440px 320px; opacity: 0.5;
+            animation: twinkle 9s ease-in-out infinite alternate-reverse;
+        }
+        @keyframes twinkle { 0% { opacity: 0.35; } 100% { opacity: 0.75; } }
+
+        .orb {
+            position: fixed; border-radius: 50%; filter: blur(90px); opacity: 0.55;
+            pointer-events: none; z-index: 0;
+            animation: float 18s ease-in-out infinite alternate;
+        }
+        .orb-1 { width: 420px; height: 420px; background: radial-gradient(circle, #6c8cff, transparent 70%); top: -120px; left: -120px; animation-duration: 16s; }
+        .orb-2 { width: 380px; height: 380px; background: radial-gradient(circle, #9b6cff, transparent 70%); bottom: -100px; right: -100px; animation-duration: 20s; animation-delay: -4s; opacity: 0.4; }
+        .orb-3 { width: 260px; height: 260px; background: radial-gradient(circle, #4ade80, transparent 70%); top: 50%; left: 60%; opacity: 0.16; animation-duration: 24s; animation-delay: -8s; }
+        @keyframes float {
+            0% { transform: translate(0, 0) scale(1); }
+            50% { transform: translate(40px, -30px) scale(1.08); }
+            100% { transform: translate(-30px, 40px) scale(0.96); }
+        }
+
+        .grid-overlay {
+            position: fixed; inset: 0;
+            background-image:
+                linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+            background-size: 48px 48px;
+            mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, black, transparent 100%);
+            -webkit-mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, black, transparent 100%);
+            pointer-events: none; z-index: 0;
+        }
+
+        .ring {
+            position: fixed;
+            width: min(560px, 150vmin); height: min(560px, 150vmin);
+            border-radius: 50%;
+            border: 1px solid rgba(108, 140, 255, 0.08);
+            box-shadow: 0 0 60px rgba(108, 140, 255, 0.06), inset 0 0 60px rgba(108, 140, 255, 0.04);
+            top: 50%; left: 50%; transform: translate(-50%, -50%);
+            z-index: 0; pointer-events: none;
+            animation: ringSpin 40s linear infinite;
+        }
+        .ring::before {
+            content: ''; position: absolute; top: -3px; left: 50%;
+            width: 6px; height: 6px; border-radius: 50%;
+            background: var(--accent); box-shadow: 0 0 14px var(--accent);
+            transform: translateX(-50%);
+        }
+        .ring-2 {
+            width: min(720px, 190vmin); height: min(720px, 190vmin);
+            border-color: rgba(155, 108, 255, 0.05);
+            animation-duration: 60s; animation-direction: reverse;
+        }
+        .ring-2::before { background: var(--accent-2); box-shadow: 0 0 14px var(--accent-2); }
+        @keyframes ringSpin { to { transform: translate(-50%, -50%) rotate(360deg); } }
+
+        .particle {
+            position: fixed; width: 3px; height: 3px; border-radius: 50%;
+            background: rgba(108, 140, 255, 0.5);
+            pointer-events: none; z-index: 0;
+            animation: rise linear infinite;
+        }
+        .particle:nth-child(1) { left: 12%; bottom: -10px; animation-duration: 14s; animation-delay: 0s; }
+        .particle:nth-child(2) { left: 28%; bottom: -10px; animation-duration: 18s; animation-delay: -3s; background: rgba(155, 108, 255, 0.4); }
+        .particle:nth-child(3) { left: 47%; bottom: -10px; animation-duration: 16s; animation-delay: -6s; }
+        .particle:nth-child(4) { left: 68%; bottom: -10px; animation-duration: 20s; animation-delay: -2s; background: rgba(74, 222, 128, 0.35); }
+        .particle:nth-child(5) { left: 85%; bottom: -10px; animation-duration: 15s; animation-delay: -8s; }
+        .particle:nth-child(6) { left: 55%; bottom: -10px; animation-duration: 22s; animation-delay: -12s; background: rgba(255, 255, 255, 0.25); }
+        @keyframes rise {
+            0% { transform: translateY(0) translateX(0); opacity: 0; }
+            10% { opacity: 1; }
+            90% { opacity: 1; }
+            100% { transform: translateY(-105vh) translateX(30px); opacity: 0; }
+        }
+
+        .hidden { display: none !important; }
+        .user-handle { color: var(--text-secondary); font-weight: 400; font-size: 0.88em; }
+
+        .app-shell {
+            display: flex; width: 100%; height: 100dvh; height: 100vh;
+            position: relative; z-index: 2; overflow: hidden;
+        }
+
+        .sidebar {
+            width: 240px; flex-shrink: 0;
+            background: var(--bg-panel);
+            backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+            border-right: 1px solid var(--border-subtle);
+            padding: 24px 14px; display: flex; flex-direction: column;
+            height: 100%; overflow-y: auto;
+            transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+            z-index: 40;
+        }
+        .sidebar.open { transform: translateX(0); }
+
+        .sidebar-header {
+            display: flex; align-items: center; gap: 10px;
+            padding: 0 8px 20px; border-bottom: 1px solid var(--border-subtle); margin-bottom: 16px;
+        }
+        .brand-mark {
+            width: 40px; height: 40px; border-radius: 10px;
+            background: rgba(255,255,255,0.06);
+            display: flex; align-items: center; justify-content: center;
+            font-weight: 700; font-size: 0.85rem; color: white;
+            box-shadow: 0 6px 16px rgba(108, 140, 255, 0.25);
+            flex-shrink: 0; overflow: hidden;
+        }
+        .brand-mark img { width: 100%; height: 100%; object-fit: cover; }
+        .sidebar-header h1 { font-size: 0.95rem; font-weight: 600; letter-spacing: -0.01em; }
+        .sidebar-header p { font-size: 0.66rem; color: var(--text-secondary); margin-top: 1px; }
+
+        .nav-label {
+            font-size: 0.62rem; font-weight: 600; letter-spacing: 0.1em;
+            text-transform: uppercase; color: #5a5e73; padding: 8px 10px 6px;
+        }
+        .nav-list { list-style: none; display: flex; flex-direction: column; gap: 4px; }
+        .nav-link {
+            display: flex; align-items: center; gap: 10px;
+            padding: 11px 12px; border-radius: 11px;
+            color: var(--text-secondary); font-size: 0.85rem; font-weight: 500;
+            text-decoration: none; transition: background 0.18s, color 0.18s, border-color 0.18s;
+            border: 1px solid transparent; position: relative;
+        }
+        .nav-dot {
+            width: 7px; height: 7px; border-radius: 50%; background: #4a4e63; flex-shrink: 0;
+            transition: background 0.2s, box-shadow 0.2s;
+        }
+        .nav-link:hover { background: rgba(255, 255, 255, 0.05); color: var(--text-primary); }
+        .nav-link:hover .nav-dot { background: #8a8fa3; }
+        .nav-link.active {
+            background: linear-gradient(135deg, rgba(108, 140, 255, 0.16), rgba(155, 108, 255, 0.1));
+            color: #c7d2ff; border-color: rgba(108, 140, 255, 0.3);
+            box-shadow: 0 4px 14px rgba(108, 140, 255, 0.12);
+        }
+        .nav-link.active .nav-dot {
+            background: var(--accent); box-shadow: 0 0 10px var(--accent), 0 0 4px var(--accent);
+        }
+
+        .sidebar-footer { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
+        .logout-btn {
+            width: 100%; padding: 11px 14px;
+            background: rgba(255, 92, 108, 0.1); border: 1px solid rgba(255, 92, 108, 0.25);
+            border-radius: 11px; color: #ff8a95; font-size: 0.82rem; font-weight: 600; font-family: inherit;
+            cursor: pointer; transition: background 0.2s, border-color 0.2s, transform 0.1s;
+            touch-action: manipulation;
+        }
+        .logout-btn:hover:not(:disabled) { background: rgba(255, 92, 108, 0.18); border-color: rgba(255, 92, 108, 0.45); }
+        .logout-btn:active:not(:disabled) { transform: scale(0.98); }
+        .logout-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+        .sidebar-overlay {
+            position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55);
+            backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+            opacity: 0; pointer-events: none; transition: opacity 0.28s ease; z-index: 35;
+        }
+        .sidebar-overlay.active { opacity: 1; pointer-events: auto; }
+
+        .main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+
+        .topbar {
+            flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+            padding: 14px 22px; border-bottom: 1px solid var(--border-subtle);
+            background: rgba(10, 11, 16, 0.6); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); z-index: 20;
+        }
+        .topbar-left { display: flex; align-items: center; gap: 10px; }
+        .hamburger-btn {
+            width: 40px; height: 40px; border-radius: 10px; background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border-subtle); display: none; align-items: center; justify-content: center;
+            cursor: pointer; color: var(--text-primary); font-size: 1.1rem;
+            transition: background 0.2s, border-color 0.2s; touch-action: manipulation; flex-shrink: 0;
+        }
+        .hamburger-btn:hover { background: rgba(255, 255, 255, 0.09); }
+        .topbar-title { font-size: 1rem; font-weight: 600; letter-spacing: -0.01em; }
+        .topbar-right { display: flex; align-items: center; gap: 10px; }
+
+        .pill {
+            display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px;
+            background: rgba(74, 222, 128, 0.08); border: 1px solid rgba(74, 222, 128, 0.22);
+            border-radius: 999px; font-size: 0.72rem; font-weight: 600; color: #86efac; letter-spacing: 0.02em;
+        }
+        .pill .dot {
+            width: 6px; height: 6px; border-radius: 50%; background: var(--success);
+            box-shadow: 0 0 8px var(--success); animation: pulse 2s ease-in-out infinite;
+        }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+        .error-banner {
+            margin: 10px 16px 0; padding: 10px 14px; border-radius: 12px;
+            background: rgba(255, 92, 108, 0.12); border: 1px solid rgba(255, 92, 108, 0.35);
+            color: #ff8a95; font-size: 0.78rem; font-weight: 500; line-height: 1.4;
+        }
+
+        .content {
+            flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+            padding: 24px 28px 32px;
+        }
+        .content-inner { max-width: 920px; width: 100%; margin: 0 auto; }
+
+        .card {
+            background: var(--bg-panel); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+            border-radius: 20px;
+            box-shadow: 0 0 0 1px var(--border-subtle), 0 20px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+            position: relative; overflow: hidden;
+        }
+        .card::before {
+            content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(108, 140, 255, 0.55), transparent);
+        }
+
+        .section-head {
+            display: flex; align-items: center; justify-content: space-between;
+            margin: 20px 4px 12px;
+        }
+        .section-head:first-child { margin-top: 0; }
+        .section-head h3 {
+            font-size: 0.78rem; font-weight: 600; letter-spacing: 0.08em;
+            text-transform: uppercase; color: var(--text-secondary);
+            display: flex; align-items: center; gap: 8px;
+        }
+        .section-head h3::before {
+            content: ''; width: 3px; height: 14px; border-radius: 2px;
+            background: linear-gradient(180deg, var(--accent), var(--accent-2));
+        }
+
+        .join-code-card { padding: 20px; margin-bottom: 22px; }
+        .take-code-row { display: flex; gap: 10px; align-items: center; }
+        .take-code-row input {
+            flex: 1; padding: 12px 14px; background: var(--bg-panel-2);
+            border: 1.5px solid var(--border-subtle); border-radius: 12px;
+            color: var(--text-primary); font-size: 16px; font-family: inherit;
+            text-transform: uppercase; letter-spacing: 0.08em; outline: none;
+        }
+        .take-code-row input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-glow); }
+
+        .btn {
+            padding: 10px 16px; border-radius: 11px; font-size: 0.82rem; font-weight: 600; font-family: inherit;
+            cursor: pointer; transition: all 0.2s; touch-action: manipulation; border: 1px solid transparent; min-height: 42px;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, var(--accent), var(--accent-2));
+            color: white; box-shadow: 0 6px 18px rgba(108, 140, 255, 0.25);
+        }
+        .btn-primary:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 8px 24px rgba(108, 140, 255, 0.35); }
+        .btn-secondary {
+            background: rgba(255, 255, 255, 0.05); border-color: var(--border-subtle); color: var(--text-primary);
+        }
+        .btn-secondary:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); border-color: var(--border-hover); }
+        .btn.small { padding: 7px 12px; font-size: 0.74rem; min-height: 34px; }
+        .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+        .field-status { font-size: 0.8rem; margin-top: 10px; min-height: 18px; font-weight: 500; color: var(--text-secondary); }
+        .field-status.success { color: var(--success); }
+        .field-status.error { color: var(--danger); }
+
+        /* Game cards grid */
+        .games-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+            gap: 14px;
+        }
+        .game-card {
+            display: flex; align-items: center; gap: 14px;
+            padding: 16px 18px; border-radius: 16px;
+            background: var(--bg-panel-2); border: 1px solid var(--border-subtle);
+            cursor: pointer; text-align: left; font-family: inherit; color: inherit;
+            transition: border-color 0.2s, background 0.2s, transform 0.15s;
+        }
+        .game-card:hover {
+            border-color: var(--game-accent, var(--border-hover));
+            background: rgba(30, 32, 48, 0.9);
+            transform: translateY(-2px);
+        }
+        .game-icon {
+            width: 52px; height: 52px; border-radius: 14px;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.35rem; font-weight: 700; flex-shrink: 0;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        .game-info { flex: 1; min-width: 0; }
+        .game-name { font-size: 0.98rem; font-weight: 600; margin-bottom: 2px; }
+        .game-desc { font-size: 0.74rem; color: var(--text-secondary); line-height: 1.35; margin-bottom: 6px; }
+        .game-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+        .tag {
+            font-size: 0.62rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+            padding: 2px 7px; border-radius: 999px;
+            background: rgba(108, 140, 255, 0.12); border: 1px solid rgba(108, 140, 255, 0.22); color: #93aaff;
+        }
+        .game-arrow { font-size: 1.4rem; color: var(--text-secondary); opacity: 0.5; }
+
+        /* Select modal */
+        .modal-backdrop {
+            position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
+            backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
+            opacity: 0; pointer-events: none; transition: opacity 0.25s ease; z-index: 100;
+        }
+        .modal-backdrop.open { opacity: 1; pointer-events: auto; }
+        .modal-panel {
+            position: fixed; top: 50%; left: 50%;
+            width: min(420px, calc(100vw - 32px)); max-height: min(84dvh, 640px);
+            background: rgba(20, 21, 30, 0.96);
+            backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+            border-radius: 20px; border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 0 30px 80px rgba(0, 0, 0, 0.8);
+            z-index: 101; display: flex; flex-direction: column; overflow: hidden;
+            transform: translate(-50%, -46%) scale(0.94); opacity: 0; pointer-events: none;
+            transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
+        }
+        .modal-panel.open { transform: translate(-50%, -50%) scale(1); opacity: 1; pointer-events: auto; }
+        .modal-header {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 18px 18px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .modal-header h3 { font-size: 1rem; font-weight: 600; }
+        .modal-close-btn {
+            width: 32px; height: 32px; border-radius: 9px; background: rgba(255, 255, 255, 0.06);
+            border: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: 1rem; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .modal-close-btn:hover { background: rgba(255, 92, 108, 0.15); color: #ff8a95; }
+        .modal-body { padding: 16px 18px 20px; overflow-y: auto; }
+
+        .select-icon {
+            width: 64px; height: 64px; border-radius: 16px; margin: 0 auto 14px;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.6rem; font-weight: 700; border: 1px solid;
+        }
+        .choice-label {
+            font-size: 0.72rem; font-weight: 600; letter-spacing: 0.05em;
+            text-transform: uppercase; color: var(--text-secondary); margin: 14px 0 8px;
+        }
+        .choice-group { display: flex; flex-wrap: wrap; gap: 8px; }
+        .choice-btn {
+            padding: 10px 14px; border-radius: 11px; font-size: 0.82rem; font-weight: 600;
+            font-family: inherit; cursor: pointer; border: 1px solid var(--border-subtle);
+            background: var(--bg-panel-2); color: var(--text-secondary);
+            transition: all 0.15s; touch-action: manipulation;
+        }
+        .choice-btn:hover { background: rgba(255,255,255,0.07); color: var(--text-primary); }
+        .choice-btn.active {
+            background: linear-gradient(135deg, rgba(108, 140, 255, 0.22), rgba(155, 108, 255, 0.16));
+            border-color: rgba(108, 140, 255, 0.4); color: #c7d2ff;
+        }
+
+        /* Share / Lobby */
+        .share-code-box {
+            font-size: 1.5rem; font-weight: 700; letter-spacing: 0.14em;
+            text-align: center; padding: 14px; background: var(--bg-panel-2);
+            border: 1.5px solid rgba(108, 140, 255, 0.3); border-radius: 14px;
+            color: #c7d2ff; margin-bottom: 8px;
+        }
+        .share-link-box {
+            padding: 10px 12px; background: var(--bg-panel-2);
+            border: 1.5px solid var(--border-subtle); border-radius: 10px;
+            margin-bottom: 8px; word-break: break-all;
+        }
+        .share-link-anchor { color: #93aaff; font-size: 0.8rem; text-decoration: underline; cursor: pointer; }
+        .share-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+        .share-block { margin-bottom: 16px; }
+        .share-block label {
+            display: block; font-size: 0.72rem; font-weight: 600;
+            letter-spacing: 0.05em; text-transform: uppercase;
+            color: var(--text-secondary); margin-bottom: 7px;
+        }
+        .lobby-status {
+            text-align: center; padding: 12px; border-radius: 12px; font-size: 0.86rem; font-weight: 600;
+            margin-bottom: 14px;
+        }
+        .lobby-status.waiting {
+            background: rgba(255, 179, 71, 0.1); border: 1px solid rgba(255, 179, 71, 0.3); color: #ffc670;
+        }
+        .lobby-status.ready {
+            background: rgba(74, 222, 128, 0.1); border: 1px solid rgba(74, 222, 128, 0.3); color: #86efac;
+        }
+        .lobby-player {
+            display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+            border-radius: 12px; background: var(--bg-panel-2); border: 1px solid var(--border-subtle);
+            margin-bottom: 8px; font-size: 0.88rem;
+        }
+        .lp-badge {
+            font-size: 0.64rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+            padding: 3px 8px; border-radius: 999px;
+        }
+        .lp-badge.host { background: rgba(108, 140, 255, 0.15); color: #93aaff; }
+        .lp-badge.guest { background: rgba(155, 108, 255, 0.15); color: #c4a8ff; }
+
+        /* Game view */
+        .game-card-view { padding: 22px; }
+        .game-header { margin-bottom: 16px; text-align: center; }
+        .game-header h2 { font-size: 1.25rem; font-weight: 600; margin-bottom: 4px; }
+        .game-header p { font-size: 0.8rem; color: var(--text-secondary); }
+        .game-status {
+            text-align: center; font-size: 0.95rem; font-weight: 600; margin: 12px 0 18px; min-height: 24px;
+        }
+        .game-status.win { color: var(--success); }
+        .game-status.lose { color: var(--danger); }
+        .game-status.draw { color: #fbbf24; }
+        .game-actions { display: flex; gap: 10px; justify-content: center; margin-top: 18px; flex-wrap: wrap; }
+
+        /* Tic-Tac-Toe */
+        .ttt-board {
+            display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+            max-width: 300px; margin: 0 auto;
+        }
+        .ttt-cell {
+            aspect-ratio: 1; border-radius: 14px; border: 1px solid var(--border-subtle);
+            background: var(--bg-panel-2); font-size: 2rem; font-weight: 700;
+            color: var(--text-primary); cursor: pointer; font-family: inherit;
+            transition: background 0.15s, border-color 0.15s;
+        }
+        .ttt-cell:hover:not(:disabled) { background: rgba(255,255,255,0.07); border-color: var(--border-hover); }
+        .ttt-cell:disabled { cursor: default; }
+        .ttt-cell.x { color: #6c8cff; }
+        .ttt-cell.o { color: #ff6b8a; }
+
+        /* Connect Four */
+        .c4-board { max-width: 360px; margin: 0 auto; }
+        .c4-cols { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-bottom: 6px; }
+        .c4-drop {
+            padding: 6px; border-radius: 8px; border: 1px solid var(--border-subtle);
+            background: var(--bg-panel-2); color: var(--text-secondary); cursor: pointer;
+            font-size: 0.75rem;
+        }
+        .c4-drop:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+        .c4-drop:disabled { opacity: 0.4; cursor: default; }
+        .c4-grid {
+            display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px;
+            background: rgba(30, 40, 70, 0.5); padding: 8px; border-radius: 14px;
+            border: 1px solid var(--border-subtle);
+        }
+        .c4-cell {
+            aspect-ratio: 1; border-radius: 50%; background: rgba(0,0,0,0.35);
+            border: 1px solid rgba(255,255,255,0.06);
+        }
+        .c4-cell.x { background: #6c8cff; box-shadow: 0 0 12px rgba(108,140,255,0.45); }
+        .c4-cell.o { background: #ff6b8a; box-shadow: 0 0 12px rgba(255,107,138,0.45); }
+
+        /* Wordle */
+        .wordle-wrap { max-width: 340px; margin: 0 auto; }
+        .wordle-grid { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+        .wordle-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+        .wordle-cell {
+            aspect-ratio: 1; border-radius: 8px; border: 2px solid var(--border-subtle);
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.25rem; font-weight: 700; text-transform: uppercase;
+            background: var(--bg-panel-2);
+        }
+        .wordle-cell.filled { border-color: rgba(255,255,255,0.2); }
+        .wordle-cell.correct { background: #3a9b5c; border-color: #3a9b5c; }
+        .wordle-cell.present { background: #b59f3b; border-color: #b59f3b; }
+        .wordle-cell.absent { background: #3a3a3c; border-color: #3a3a3c; }
+        .wordle-kb { display: flex; flex-direction: column; gap: 6px; }
+        .wordle-kb-row { display: flex; justify-content: center; gap: 5px; }
+        .kb-key {
+            min-width: 28px; height: 42px; padding: 0 6px; border-radius: 6px;
+            border: none; background: #565758; color: white; font-weight: 600;
+            font-size: 0.78rem; cursor: pointer; font-family: inherit;
+        }
+        .kb-key.wide { min-width: 48px; font-size: 0.7rem; }
+        .kb-key:active { opacity: 0.8; }
+
+        /* RPS */
+        .rps-wrap { max-width: 360px; margin: 0 auto; text-align: center; }
+        .rps-score {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 20px; font-size: 1.1rem;
+        }
+        .rps-score b { font-size: 1.6rem; display: block; }
+        .rps-label { font-size: 0.72rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.05em; }
+        .rps-round { font-size: 0.8rem; color: var(--text-secondary); }
+        .rps-choices { display: flex; gap: 14px; justify-content: center; margin-bottom: 16px; }
+        .rps-btn {
+            width: 72px; height: 72px; border-radius: 18px; border: 1px solid var(--border-subtle);
+            background: var(--bg-panel-2); font-size: 2rem; cursor: pointer;
+            transition: transform 0.15s, border-color 0.15s;
+        }
+        .rps-btn:hover:not(:disabled) { transform: scale(1.08); border-color: var(--accent); }
+        .rps-btn:disabled { opacity: 0.45; cursor: default; }
+        .rps-reveal { font-size: 0.9rem; color: var(--text-secondary); margin-top: 8px; }
+
+        /* Memory */
+        .memory-grid {
+            display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+            max-width: 360px; margin: 0 auto;
+        }
+        .memory-card {
+            aspect-ratio: 1; border-radius: 12px; border: 1px solid var(--border-subtle);
+            background: var(--bg-panel-2); cursor: pointer; position: relative;
+            perspective: 600px; font-family: inherit;
+        }
+        .memory-card .front, .memory-card .back {
+            position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+            backface-visibility: hidden; border-radius: 12px; font-size: 1.5rem;
+            transition: transform 0.35s;
+        }
+        .memory-card .front { background: linear-gradient(135deg, rgba(108,140,255,0.2), rgba(155,108,255,0.15)); }
+        .memory-card .back { transform: rotateY(180deg); background: rgba(30,32,48,0.95); }
+        .memory-card.flipped .front { transform: rotateY(180deg); }
+        .memory-card.flipped .back { transform: rotateY(0deg); }
+        .memory-card.matched { opacity: 0.55; pointer-events: none; }
+        .memory-card:disabled { cursor: default; }
+
+        #loading-screen {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            gap: 16px; min-height: 100vh; color: var(--text-secondary); font-size: 0.9rem;
+            position: relative; z-index: 2;
+        }
+        #loading-screen .spinner {
+            width: 26px; height: 26px; border: 2px solid rgba(108, 140, 255, 0.2);
+            border-top-color: var(--accent); border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        @media (max-width: 860px) {
+            .sidebar {
+                position: fixed; left: 0; top: 0; bottom: 0; height: 100dvh; height: 100vh;
+                transform: translateX(-100%); box-shadow: 20px 0 60px rgba(0, 0, 0, 0.6);
+            }
+            .sidebar.open { transform: translateX(0); }
+            .hamburger-btn { display: flex; }
+            .topbar { padding: 12px 16px; }
+            .pill { display: none; }
+            .content { padding: 16px 14px 28px; }
+        }
+        @media (max-width: 520px) {
+            .content { padding: 12px 10px 24px; }
+            .games-grid { grid-template-columns: 1fr; }
+            .take-code-row { flex-direction: column; align-items: stretch; }
+            .take-code-row .btn { width: 100%; }
+            .ttt-board { max-width: 260px; }
+            .c4-board { max-width: 100%; }
+            .memory-grid { grid-template-columns: repeat(4, 1fr); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .stars, .stars-2, .orb, .ring, .particle, .sidebar, .modal-panel, .modal-backdrop {
+                animation: none !important; transition: none !important;
+            }
+        }
+
+        .modal-user-row { display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:12px; border:1px solid var(--border-subtle); background:var(--bg-panel-2); margin-bottom:8px; }
+        .contact-avatar { width:38px; height:38px; border-radius:11px; background:linear-gradient(135deg,var(--accent),var(--accent-2)); overflow:hidden; position:relative; flex-shrink:0; display:flex; align-items:center; justify-content:center; }
+        .contact-avatar img { width:100%; height:100%; object-fit:cover; display:block; }
+        .contact-avatar-fallback { position:absolute; inset:0; display:none; align-items:center; justify-content:center; font-weight:700; color:white; }
+        .contact-text { flex:1; min-width:0; }
+        .ct-name { font-size:.86rem; font-weight:600; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    </style>
+</head>
+<body>
+    <div class="stars"></div>
+    <div class="stars-2"></div>
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+    <div class="grid-overlay"></div>
+    <div class="ring"></div>
+    <div class="ring ring-2"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+    <div class="particle"></div>
+
+    <div id="loading-screen">
+        <div class="spinner"></div>
+        <span>Loading games…</span>
+    </div>
+
+    <div id="games-root" class="hidden">
+        <div class="app-shell">
+            <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+            <aside id="sidebar" class="sidebar open">
+                <div class="sidebar-header">
+                    <div class="brand-mark" id="sidebar-brand"></div>
+                    <div>
+                        <h1>Apollo Missions</h1>
+                        <p>Control Center</p>
+                    </div>
+                </div>
+
+                <div class="nav-label">Navigation</div>
+                <ul class="nav-list" id="nav-list"></ul>
+
+                <div class="sidebar-footer">
+                    <button id="logout-btn" class="logout-btn">Sign Out</button>
+                </div>
+            </aside>
+
+            <div class="main">
+                <header class="topbar">
+                    <div class="topbar-left">
+                        <button id="hamburger-btn" class="hamburger-btn" aria-label="Toggle menu">☰</button>
+                        <div class="topbar-title">Games</div>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="pill"><span class="dot"></span> Online</span>
+                    </div>
+                </header>
+
+                <div id="error-banner" class="error-banner hidden"></div>
+
+                <main class="content">
+                    <div class="content-inner">
+
+                        <!-- HOME -->
+                        <div id="view-home">
+                            <div class="card join-code-card">
+                                <div class="section-head" style="margin-top:0;">
+                                    <h3>Join with Code</h3>
+                                </div>
+                                <div class="take-code-row">
+                                    <input type="text" id="join-code-input" placeholder="Enter 6-character code…" maxlength="12" autocomplete="off">
+                                    <button type="button" id="join-code-btn" class="btn btn-primary">Join Game</button>
+                                </div>
+                                <div id="join-status" class="field-status"></div>
+                            </div>
+
+                            <div class="section-head">
+                                <h3>Choose a Game</h3>
+                            </div>
+                            <div id="games-grid" class="games-grid"></div>
+                        </div>
+
+                        <!-- LOBBY (waiting for opponent) -->
+                        <div id="view-lobby" class="hidden">
+                            <div class="card" style="padding: 24px; text-align: center;">
+                                <h2 style="font-size: 1.2rem; margin-bottom: 8px;">Game Lobby</h2>
+                                <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 18px;">Share the code or link so your friend can join.</p>
+                                <div id="lobby-status-text" class="lobby-status waiting">Waiting for opponent…</div>
+                                <div id="lobby-players"></div>
+                                <button type="button" id="lobby-leave-btn" class="btn btn-secondary" style="margin-top: 12px;">Leave Lobby</button>
+                            </div>
+                        </div>
+
+                        <!-- GAME -->
+                        <div id="view-game" class="hidden">
+                            <div class="card game-card-view">
+                                <div class="game-header">
+                                    <h2 id="game-title">Game</h2>
+                                    <p id="game-meta"></p>
+                                </div>
+                                <div id="game-status" class="game-status"></div>
+                                <div id="game-board"></div>
+                                <div class="game-actions">
+                                    <button type="button" id="game-back-btn" class="btn btn-secondary">← Back</button>
+                                    <button type="button" id="game-rematch-btn" class="btn btn-primary hidden">Rematch</button>
+                                </div>
+                            </div>
+                        </div>
+
+                    </div>
+                </main>
+            </div>
+        </div>
+    </div>
+
+    <!-- Select difficulty / mode modal -->
+    <div id="select-backdrop" class="modal-backdrop"></div>
+    <div id="select-panel" class="modal-panel" role="dialog" aria-modal="true">
+        <div class="modal-header">
+            <h3 id="select-title">Select Game</h3>
+            <button type="button" id="select-close-btn" class="modal-close-btn" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+            <div id="select-icon" class="select-icon">✕○</div>
+            <div class="choice-label">Difficulty</div>
+            <div id="difficulty-group" class="choice-group"></div>
+            <div class="choice-label">Mode</div>
+            <div id="mode-group" class="choice-group"></div>
+            <button type="button" id="start-game-btn" class="btn btn-primary" style="width:100%; margin-top: 18px;">Start</button>
+            <div id="select-status" class="field-status"></div>
+        </div>
+    </div>
+
+    <!-- Share / code modal (also used while waiting) -->
+    <div id="share-backdrop" class="modal-backdrop"></div>
+    <div id="share-panel" class="modal-panel" role="dialog" aria-modal="true">
+        <div class="modal-header">
+            <h3>Share Room</h3>
+            <button type="button" id="share-close-btn" class="modal-close-btn" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+            <div class="share-block">
+                <label>Room Code</label>
+                <div id="share-code-display" class="share-code-box">------</div>
+                <div class="share-actions">
+                    <button type="button" id="share-copy-code-btn" class="btn btn-secondary small">Copy Code</button>
+                </div>
+            </div>
+            <div class="share-block">
+                <label>Shareable Link</label>
+                <div class="share-link-box">
+                    <a id="share-link-anchor" class="share-link-anchor" href="#" target="_blank" rel="noopener"></a>
+                </div>
+                <div class="share-actions">
+                    <button type="button" id="share-copy-link-btn" class="btn btn-primary small">Copy Link</button>
+                </div>
+            </div>
+            <div class="share-block" style="margin-top:16px;">
+                <label>Send Directly in DMs</label>
+                <button type="button" id="share-send-dm-btn" class="btn btn-secondary" style="width:100%;">Send to a Friend in DMs</button>
+                <div id="share-dm-status" class="field-status"></div>
+            </div>
+            <p style="font-size: 0.78rem; color: var(--text-secondary); text-align: center; margin-top: 8px;">
+                Share the link with a friend to invite them to this game.
+            </p>
+        </div>
+    </div>
+
+    <div id="dm-backdrop" class="modal-backdrop"></div>
+    <div id="dm-panel" class="modal-panel" role="dialog" aria-modal="true">
+        <div class="modal-header"><h3>Send Game to a Friend</h3><button type="button" id="dm-close-btn" class="modal-close-btn" aria-label="Close">✕</button></div>
+        <div class="modal-body"><p style="color:var(--text-secondary);font-size:.82rem;margin-bottom:12px;">Choose a friend to send the game invite link to.</p><div id="dm-friends-list"></div></div>
+    </div>
+</body>
+</html>
