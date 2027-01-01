@@ -144,6 +144,8 @@
         let activeQuizId = null;
         let shareTargetQuiz = null;
         let createQuestions = [];
+        let editingQuizId = null;
+        let editingQuizCode = null;
 
         // ------------------------------------------------------------
         // Helpers
@@ -414,6 +416,7 @@
                         <button type="button" class="btn btn-primary small" data-action="share">Share</button>
                         <button type="button" class="btn btn-secondary small" data-action="retry">Take / Retry</button>
                         <button type="button" class="btn btn-secondary small" data-action="results">Results (${resultCount})</button>
+                        <button type="button" class="btn btn-secondary small" data-action="edit">Edit</button>
                         <button type="button" class="btn btn-secondary small danger" data-action="delete">Delete</button>
                     </div>
                 `;
@@ -421,6 +424,7 @@
                 card.querySelector('[data-action="share"]').addEventListener('click', () => openShareModal(qz));
                 card.querySelector('[data-action="retry"]').addEventListener('click', () => startTakingQuiz(qz));
                 card.querySelector('[data-action="results"]').addEventListener('click', () => openResultsModal(qz));
+                card.querySelector('[data-action="edit"]').addEventListener('click', () => beginEditQuiz(qz));
                 card.querySelector('[data-action="delete"]').addEventListener('click', () => {
                     askConfirm('Delete quiz?', `Delete "${qz.title || 'Untitled Quiz'}"? This cannot be undone.`, async () => {
                         try {
@@ -441,14 +445,21 @@
         function newQuestionObj() {
             return {
                 text: '',
+                type: 'single',
                 options: ['', '', '', ''],
-                correctIndex: 0
+                correctIndex: 0,
+                correctIndices: [0],
+                correctText: ''
             };
         }
 
         function renderCreateQuestions() {
             questionsContainer.innerHTML = "";
             createQuestions.forEach((q, qIdx) => {
+                if (!q.type) q.type = 'single';
+                if (!Array.isArray(q.options)) q.options = ['', '', '', ''];
+                if (!Array.isArray(q.correctIndices)) q.correctIndices = [Number(q.correctIndex || 0)];
+
                 const block = document.createElement('div');
                 block.className = 'q-builder-block';
 
@@ -471,74 +482,145 @@
                 qInput.type = 'text';
                 qInput.className = 'q-input';
                 qInput.placeholder = 'Question text…';
-                qInput.value = q.text;
-                qInput.addEventListener('input', () => {
-                    q.text = qInput.value;
-                    saveDraft();
+                qInput.value = q.text || '';
+                qInput.addEventListener('input', () => { q.text = qInput.value; saveDraft(); });
+
+                const typeLabel = document.createElement('label');
+                typeLabel.className = 'q-type-label';
+                typeLabel.textContent = 'Answer type';
+                const typeSelect = document.createElement('select');
+                typeSelect.className = 'q-type-select';
+                [
+                    ['single', 'Multiple choice · one answer'],
+                    ['multi', 'Multiple choice · more than one answer'],
+                    ['short', 'Short answer response']
+                ].forEach(([value, label]) => {
+                    const option = document.createElement('option');
+                    option.value = value;
+                    option.textContent = label;
+                    typeSelect.appendChild(option);
                 });
-
-                const optionsWrap = document.createElement('div');
-                optionsWrap.className = 'q-options-wrap';
-
-                q.options.forEach((opt, oIdx) => {
-                    const row = document.createElement('div');
-                    row.className = 'q-option-row';
-
-                    const radio = document.createElement('input');
-                    radio.type = 'radio';
-                    radio.name = `correct_${qIdx}`;
-                    radio.checked = q.correctIndex === oIdx;
-                    radio.title = 'Select correct option';
-                    radio.addEventListener('change', () => {
-                        q.correctIndex = oIdx;
-                        saveDraft();
-                    });
-
-                    const optInput = document.createElement('input');
-                    optInput.type = 'text';
-                    optInput.placeholder = `Option ${oIdx + 1}`;
-                    optInput.value = opt;
-                    optInput.addEventListener('input', () => {
-                        q.options[oIdx] = optInput.value;
-                        saveDraft();
-                    });
-
-                    const delOptBtn = document.createElement('button');
-                    delOptBtn.type = 'button';
-                    delOptBtn.className = 'q-opt-del';
-                    delOptBtn.textContent = '✕';
-                    delOptBtn.title = 'Remove option';
-                    delOptBtn.addEventListener('click', () => {
-                        if (q.options.length <= 2) return;
-                        q.options.splice(oIdx, 1);
-                        if (q.correctIndex >= q.options.length) q.correctIndex = 0;
-                        renderCreateQuestions();
-                        saveDraft();
-                    });
-
-                    row.appendChild(radio);
-                    row.appendChild(optInput);
-                    row.appendChild(delOptBtn);
-                    optionsWrap.appendChild(row);
-                });
-
-                const addOptBtn = document.createElement('button');
-                addOptBtn.type = 'button';
-                addOptBtn.className = 'btn btn-secondary small';
-                addOptBtn.textContent = '+ Add Option';
-                addOptBtn.addEventListener('click', () => {
-                    if (q.options.length >= 6) return;
-                    q.options.push('');
+                typeSelect.value = q.type;
+                typeSelect.addEventListener('change', () => {
+                    q.type = typeSelect.value;
+                    if (q.type === 'short') {
+                        q.options = [];
+                        q.correctIndices = [];
+                    } else if (!q.options || q.options.length < 2) {
+                        q.options = ['', '', '', ''];
+                        q.correctIndices = [0];
+                    }
                     renderCreateQuestions();
                     saveDraft();
                 });
-                optionsWrap.appendChild(addOptBtn);
-
+                typeLabel.appendChild(typeSelect);
                 block.appendChild(header);
                 block.appendChild(qInput);
-                block.appendChild(optionsWrap);
+                block.appendChild(typeLabel);
+
+                if (q.type === 'short') {
+                    const note = document.createElement('div');
+                    note.className = 'q-builder-note q-manual-note';
+                    note.textContent = 'Students can type any response. You will review and grade each response manually in the Results panel.';
+                    block.appendChild(note);
+                } else {
+                    const optionsWrap = document.createElement('div');
+                    optionsWrap.className = 'q-options-wrap';
+
+                    q.options.forEach((opt, oIdx) => {
+                        const row = document.createElement('div');
+                        row.className = 'q-option-row';
+
+                        const selector = document.createElement('input');
+                        selector.type = q.type === 'multi' ? 'checkbox' : 'radio';
+                        selector.name = `correct_${qIdx}`;
+                        selector.checked = q.type === 'multi'
+                            ? q.correctIndices.includes(oIdx)
+                            : Number(q.correctIndices[0] ?? q.correctIndex ?? 0) === oIdx;
+                        selector.title = 'Mark as correct answer';
+                        selector.addEventListener('change', () => {
+                            if (q.type === 'multi') {
+                                if (selector.checked) {
+                                    if (!q.correctIndices.includes(oIdx)) q.correctIndices.push(oIdx);
+                                } else {
+                                    q.correctIndices = q.correctIndices.filter(i => i !== oIdx);
+                                }
+                            } else {
+                                q.correctIndices = [oIdx];
+                                q.correctIndex = oIdx;
+                            }
+                            saveDraft();
+                        });
+
+                        const optInput = document.createElement('input');
+                        optInput.type = 'text';
+                        optInput.placeholder = `Option ${oIdx + 1}`;
+                        optInput.value = opt;
+                        optInput.addEventListener('input', () => { q.options[oIdx] = optInput.value; saveDraft(); });
+
+                        const delOptBtn = document.createElement('button');
+                        delOptBtn.type = 'button';
+                        delOptBtn.className = 'q-opt-del';
+                        delOptBtn.textContent = '✕';
+                        delOptBtn.title = 'Remove option';
+                        delOptBtn.addEventListener('click', () => {
+                            if (q.options.length <= 2) return;
+                            q.options.splice(oIdx, 1);
+                            q.correctIndices = q.correctIndices.filter(i => i !== oIdx).map(i => i > oIdx ? i - 1 : i);
+                            if (!q.correctIndices.length) q.correctIndices = [0];
+                            q.correctIndex = q.correctIndices[0];
+                            renderCreateQuestions();
+                            saveDraft();
+                        });
+
+                        row.appendChild(selector);
+                        row.appendChild(optInput);
+                        row.appendChild(delOptBtn);
+                        optionsWrap.appendChild(row);
+                    });
+
+                    const addOptBtn = document.createElement('button');
+                    addOptBtn.type = 'button';
+                    addOptBtn.className = 'btn btn-secondary small';
+                    addOptBtn.textContent = '+ Add Option';
+                    addOptBtn.addEventListener('click', () => {
+                        if (q.options.length >= 6) return;
+                        q.options.push('');
+                        renderCreateQuestions();
+                        saveDraft();
+                    });
+                    optionsWrap.appendChild(addOptBtn);
+                    block.appendChild(optionsWrap);
+                }
+
                 questionsContainer.appendChild(block);
             });
+        }
+
+        function beginEditQuiz(quiz) {
+            editingQuizId = quiz.id;
+            editingQuizCode = quiz.code || quiz.id;
+            createTitleInput.value = quiz.title || '';
+            createQuestions = (quiz.questions || []).map(q => ({
+                text: q.text || '',
+                type: q.type || 'single',
+                options: Array.isArray(q.options) ? [...q.options] : ['', '', '', ''],
+                correctIndex: Number(q.correctIndex || 0),
+                correctIndices: Array.isArray(q.correctIndices)
+                    ? [...q.correctIndices]
+                    : [Number(q.correctIndex || 0)],
+                correctText: q.correctText || ''
+            }));
+            if (!createQuestions.length) createQuestions = [newQuestionObj()];
+            saveQuizBtn.textContent = 'Save Changes';
+            draftBadge.classList.add('hidden');
+            createStatus.textContent = `Editing quiz · Code ${editingQuizCode}`;
+            createStatus.className = 'field-status';
+            renderCreateQuestions();
+            tabCreateQuiz.classList.add('active');
+            tabMyQuizzes.classList.remove('active');
+            tabTakeQuiz.classList.remove('active');
+            showView(viewCreate);
         }
 
         createTitleInput.addEventListener('input', saveDraft);
@@ -564,88 +646,68 @@
             clearError();
             createStatus.textContent = '';
             createStatus.className = 'field-status';
-
             const title = createTitleInput.value.trim();
-            if (!title) {
-                createStatus.textContent = 'Please enter a quiz title.';
-                createStatus.className = 'field-status error';
-                return;
-            }
-            if (createQuestions.length === 0) {
-                createStatus.textContent = 'Add at least one question.';
-                createStatus.className = 'field-status error';
-                return;
-            }
+            if (!title) { createStatus.textContent = 'Please enter a quiz title.'; createStatus.className = 'field-status error'; return; }
+            if (!createQuestions.length) { createStatus.textContent = 'Add at least one question.'; createStatus.className = 'field-status error'; return; }
 
             for (let i = 0; i < createQuestions.length; i++) {
                 const q = createQuestions[i];
-                if (!q.text.trim()) {
-                    createStatus.textContent = `Question ${i + 1} needs text.`;
-                    createStatus.className = 'field-status error';
-                    return;
-                }
-                const filled = q.options.filter(o => o.trim()).length;
-                if (filled < 2) {
-                    createStatus.textContent = `Question ${i + 1} needs at least 2 filled options.`;
-                    createStatus.className = 'field-status error';
-                    return;
-                }
-                if (q.correctIndex >= q.options.length || !q.options[q.correctIndex]?.trim()) {
-                    createStatus.textContent = `Select a valid correct option for Question ${i + 1}.`;
-                    createStatus.className = 'field-status error';
-                    return;
+                if (!q.text.trim()) { createStatus.textContent = `Question ${i + 1} needs text.`; createStatus.className = 'field-status error'; return; }
+                if (q.type === 'short') {
+                    // Short responses are graded manually by the quiz creator.
+                } else {
+                    const filled = q.options.filter(o => o.trim()).length;
+                    const correct = q.type === 'multi' ? q.correctIndices.filter(i => q.options[i]?.trim()) : [Number(q.correctIndices[0] ?? q.correctIndex ?? 0)].filter(i => q.options[i]?.trim());
+                    if (filled < 2) { createStatus.textContent = `Question ${i + 1} needs at least 2 filled options.`; createStatus.className = 'field-status error'; return; }
+                    if (!correct.length) { createStatus.textContent = `Select at least one correct answer for Question ${i + 1}.`; createStatus.className = 'field-status error'; return; }
                 }
             }
 
-            createStatus.textContent = 'Saving quiz…';
+            createStatus.textContent = editingQuizId ? 'Saving changes…' : 'Saving quiz…';
             saveQuizBtn.disabled = true;
-
             try {
-                const code = makeCode(6);
-                const docRef = doc(quizzesCollection, code);
+                const questions = createQuestions.map(q => q.type === 'short'
+                    ? { text:q.text.trim(), type:'short', options:[], correctIndices:[] }
+                    : (() => {
+                        const options = q.options.map(o => o.trim());
+                        const correctIndices = q.type === 'multi' ? [...new Set(q.correctIndices)].filter(i => options[i]) : [Number(q.correctIndices[0] ?? q.correctIndex ?? 0)];
+                        return { text:q.text.trim(), type:q.type || 'single', options, correctIndex:correctIndices[0] ?? 0, correctIndices };
+                    })()
+                );
 
-                const questions = createQuestions.map(q => ({
-                    text: q.text.trim(),
-                    options: q.options.map(o => o.trim()),
-                    correctIndex: q.correctIndex
-                }));
-
-                const payload = {
-                    title: title,
-                    code: code,
-                    owner: currentUsername,
-                    ownerKey: keyOf(currentUsername),
-                    ownerDisplay: currentDisplayName || currentUsername,
-                    questions: questions,
-                    results: {},
-                    createdAt: serverTimestamp()
-                };
-
-                await setDoc(docRef, payload);
-
-                createStatus.textContent = 'Quiz saved! You can now share it.';
-                createStatus.className = 'field-status success';
-
-                clearDraft();
-                createTitleInput.value = '';
-                createQuestions = [newQuestionObj()];
-                renderCreateQuestions();
-
-                setTimeout(() => {
-                    openShareModal({ id: code, ...payload });
+                if (editingQuizId) {
+                    const editedId = editingQuizId;
+                    await updateDoc(doc(db, "quizzes", editedId), { title, questions, updatedAt:serverTimestamp() });
+                    editingQuizId = null; editingQuizCode = null;
+                    createStatus.textContent = 'Quiz updated successfully!';
+                    createStatus.className = 'field-status success';
+                    saveQuizBtn.textContent = 'Save Quiz';
+                    createTitleInput.value = '';
+                    createQuestions = [newQuestionObj()];
+                    renderCreateQuestions();
                     showView(viewHome);
-                }, 400);
-
+                } else {
+                    const code = makeCode(6);
+                    const payload = {
+                        title, code, owner:currentUsername, ownerKey:keyOf(currentUsername),
+                        ownerDisplay:currentDisplayName || currentUsername, questions, results:{}, createdAt:serverTimestamp()
+                    };
+                    await setDoc(doc(quizzesCollection, code), payload);
+                    createStatus.textContent = 'Quiz saved! You can now share it.';
+                    createStatus.className = 'field-status success';
+                    clearDraft();
+                    createTitleInput.value = '';
+                    createQuestions = [newQuestionObj()];
+                    renderCreateQuestions();
+                    setTimeout(() => { openShareModal({ id:code, ...payload }); showView(viewHome); }, 400);
+                }
             } catch (err) {
                 console.error("[Quiz] save error:", err);
                 createStatus.textContent = 'Could not save quiz: ' + (err.message || err.code);
                 createStatus.className = 'field-status error';
-            } finally {
-                saveQuizBtn.disabled = false;
-            }
+            } finally { saveQuizBtn.disabled = false; }
         });
 
-        // ------------------------------------------------------------
         // Take quiz
         // ------------------------------------------------------------
         async function findQuizByCode(code) {
@@ -683,152 +745,113 @@
         });
 
         function startTakingQuiz(quiz) {
-            if (!quiz || !Array.isArray(quiz.questions) || quiz.questions.length === 0) {
-                showError("This quiz has no questions.");
-                return;
-            }
-
-            activeQuiz = quiz;
-            activeQuizId = quiz.id;
-
+            if (!quiz || !Array.isArray(quiz.questions) || !quiz.questions.length) { showError("This quiz has no questions."); return; }
+            activeQuiz = quiz; activeQuizId = quiz.id;
             takeQuizTitle.textContent = quiz.title || 'Untitled Quiz';
             takeQuizMeta.innerHTML = `By ${formatUserTag(quiz.ownerDisplay, quiz.owner)} · ${quiz.questions.length} question${quiz.questions.length === 1 ? '' : 's'}`;
-            takeSubmitStatus.textContent = '';
-            takeSubmitStatus.className = 'field-status';
-
+            takeSubmitStatus.textContent = ''; takeSubmitStatus.className = 'field-status';
             takeQuestionsContainer.innerHTML = "";
 
             quiz.questions.forEach((q, qIdx) => {
-                const block = document.createElement('div');
-                block.className = 'q-take-block';
-
-                const titleEl = document.createElement('div');
-                titleEl.className = 'q-take-title';
+                const block = document.createElement('div'); block.className = 'q-take-block';
+                const titleEl = document.createElement('div'); titleEl.className = 'q-take-title';
                 titleEl.textContent = `${qIdx + 1}. ${q.text}`;
-
-                const optionsWrap = document.createElement('div');
-                optionsWrap.className = 'q-take-options';
-
-                q.options.forEach((opt, oIdx) => {
-                    if (!opt || !opt.trim()) return;
-                    const label = document.createElement('label');
-                    label.className = 'q-take-option';
-
-                    const radio = document.createElement('input');
-                    radio.type = 'radio';
-                    radio.name = `take_q_${qIdx}`;
-                    radio.value = String(oIdx);
-
-                    const span = document.createElement('span');
-                    span.textContent = opt;
-
-                    label.appendChild(radio);
-                    label.appendChild(span);
-                    optionsWrap.appendChild(label);
-                });
-
+                const type = q.type || 'single';
                 block.appendChild(titleEl);
-                block.appendChild(optionsWrap);
+                if (type === 'short') {
+                    const input = document.createElement('input');
+                    input.type = 'text'; input.className = 'q-input q-short-answer';
+                    input.name = `take_q_${qIdx}`; input.placeholder = 'Type your answer…';
+                    block.appendChild(input);
+                } else {
+                    const hint = document.createElement('div'); hint.className = 'q-builder-note';
+                    hint.textContent = type === 'multi' ? 'Select all correct answers.' : 'Select one answer.';
+                    const wrap = document.createElement('div'); wrap.className = 'q-take-options';
+                    (q.options || []).forEach((opt, oIdx) => {
+                        if (!opt || !opt.trim()) return;
+                        const label = document.createElement('label'); label.className = 'q-take-option';
+                        const input = document.createElement('input');
+                        input.type = type === 'multi' ? 'checkbox' : 'radio';
+                        input.name = `take_q_${qIdx}`; input.value = String(oIdx);
+                        const span = document.createElement('span'); span.textContent = opt;
+                        label.appendChild(input); label.appendChild(span); wrap.appendChild(label);
+                    });
+                    block.appendChild(hint); block.appendChild(wrap);
+                }
                 takeQuestionsContainer.appendChild(block);
             });
-
             showView(viewTake);
+        }
+
+        function normalizeShortAnswer(value) {
+            return String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
         }
 
         submitQuizBtn.addEventListener('click', async () => {
             clearError();
             if (!activeQuiz || !activeQuizId) return;
-
             const answers = [];
             for (let i = 0; i < activeQuiz.questions.length; i++) {
-                const selected = takeQuestionsContainer.querySelector(`input[name="take_q_${i}"]:checked`);
-                if (!selected) {
-                    takeSubmitStatus.textContent = `Please answer question ${i + 1}.`;
-                    takeSubmitStatus.className = 'field-status error';
-                    return;
+                const q = activeQuiz.questions[i], type = q.type || 'single';
+                if (type === 'short') {
+                    const value = takeQuestionsContainer.querySelector(`[name="take_q_${i}"]`)?.value.trim() || '';
+                    if (!value) { takeSubmitStatus.textContent = `Please answer question ${i + 1}.`; takeSubmitStatus.className = 'field-status error'; return; }
+                    answers.push(value);
+                } else if (type === 'multi') {
+                    const selected = [...takeQuestionsContainer.querySelectorAll(`input[name="take_q_${i}"]:checked`)].map(el => Number(el.value)).sort((a,b)=>a-b);
+                    if (!selected.length) { takeSubmitStatus.textContent = `Please answer question ${i + 1}.`; takeSubmitStatus.className = 'field-status error'; return; }
+                    answers.push(selected);
+                } else {
+                    const selected = takeQuestionsContainer.querySelector(`input[name="take_q_${i}"]:checked`);
+                    if (!selected) { takeSubmitStatus.textContent = `Please answer question ${i + 1}.`; takeSubmitStatus.className = 'field-status error'; return; }
+                    answers.push(Number(selected.value));
                 }
-                answers.push(Number(selected.value));
             }
 
-            let score = 0;
-            activeQuiz.questions.forEach((q, i) => {
-                if (answers[i] === q.correctIndex) score++;
-            });
-
-            const total = activeQuiz.questions.length;
-            const resultId = `${keyOf(currentUsername)}_${Date.now()}`;
-
-            takeSubmitStatus.textContent = 'Submitting…';
-            submitQuizBtn.disabled = true;
-
+            const isAutoCorrect = (q, answer) => {
+                const type = q.type || 'single';
+                if (type === 'short') return null;
+                if (type === 'multi') return JSON.stringify(answer) === JSON.stringify((q.correctIndices || [q.correctIndex]).map(Number).sort((a,b)=>a-b));
+                return answer === Number(q.correctIndex || 0);
+            };
+            const manualGrades = {};
+            const score = activeQuiz.questions.reduce((n,q,i)=>n+(isAutoCorrect(q,answers[i]) === true ? 1 : 0),0);
+            const pendingManual = activeQuiz.questions.filter(q => (q.type || 'single') === 'short').length;
+            const total = activeQuiz.questions.length, resultId = `${keyOf(currentUsername)}_${Date.now()}`;
+            takeSubmitStatus.textContent = 'Submitting…'; submitQuizBtn.disabled = true;
             try {
-                const quizRef = doc(db, "quizzes", activeQuizId);
-
-                await updateDoc(quizRef, {
+                await updateDoc(doc(db, "quizzes", activeQuizId), {
                     [`results.${resultId}`]: {
-                        taker: currentUsername,
-                        takerKey: keyOf(currentUsername),
-                        takerDisplay: currentDisplayName || currentUsername,
-                        score: score,
-                        total: total,
-                        answers: answers,
-                        submittedAt: serverTimestamp()
+                        taker:currentUsername, takerKey:keyOf(currentUsername),
+                        takerDisplay:currentDisplayName || currentUsername, score, total, answers, manualGrades,
+                        pendingManual,
+                        submittedAt:serverTimestamp()
                     }
                 });
-
                 resultTitleEl.textContent = activeQuiz.title || 'Quiz Result';
-                resultScoreEl.textContent = `${score} / ${total}`;
+                resultScoreEl.textContent = pendingManual ? `${score} / ${total} · pending review` : `${score} / ${total}`;
                 resultDetailsEl.innerHTML = `
-                    <div class="summary-row">
-                        <span>Quiz</span>
-                        <b>${escapeHtml(activeQuiz.title || 'Untitled')}</b>
-                    </div>
-                    <div class="summary-row">
-                        <span>Created by</span>
-                        <b>${formatUserTag(activeQuiz.ownerDisplay, activeQuiz.owner)}</b>
-                    </div>
-                    <div class="summary-row">
-                        <span>Taken by</span>
-                        <b>${formatUserTag(currentDisplayName, currentUsername)}</b>
-                    </div>
-                    <div class="summary-row">
-                        <span>Score</span>
-                        <b>${score} / ${total} (${Math.round((score / total) * 100)}%)</b>
-                    </div>
-                `;
-
+                    <div class="summary-row"><span>Quiz</span><b>${escapeHtml(activeQuiz.title || 'Untitled')}</b></div>
+                    <div class="summary-row"><span>Created by</span><b>${formatUserTag(activeQuiz.ownerDisplay, activeQuiz.owner)}</b></div>
+                    <div class="summary-row"><span>Taken by</span><b>${formatUserTag(currentDisplayName, currentUsername)}</b></div>
+                    <div class="summary-row"><span>Score</span><b>${score} / ${total}${pendingManual ? ` · ${pendingManual} short response(s) awaiting manual grading` : ` (${Math.round(score/total*100)}%)`}</b></div>`;
                 resultBreakdownEl.innerHTML = "";
-                activeQuiz.questions.forEach((q, idx) => {
-                    const chosenIdx = answers[idx];
-                    const chosenText = q.options[chosenIdx] ?? '(no answer)';
-                    const correctText = q.options[q.correctIndex] ?? '(none)';
-                    const isCorrect = chosenIdx === q.correctIndex;
-
-                    const item = document.createElement('div');
-                    item.className = 'breakdown-item ' + (isCorrect ? 'correct' : 'wrong');
-                    item.innerHTML = `
-                        <div class="breakdown-q">${idx + 1}. ${escapeHtml(q.text || '')}</div>
-                        <div class="breakdown-line your-line ${isCorrect ? 'correct' : 'wrong'}">
-                            <span class="line-label">Your answer:</span>
-                            <span class="line-value">${escapeHtml(chosenText)} ${isCorrect ? '✓' : '✗'}</span>
-                        </div>
-                        ${!isCorrect ? `
-                        <div class="breakdown-line correct-line">
-                            <span class="line-label">Correct answer:</span>
-                            <span class="line-value">${escapeHtml(correctText)}</span>
-                        </div>` : ''}
-                    `;
+                activeQuiz.questions.forEach((q,idx) => {
+                    const type=q.type||'single', answer=answers[idx], correct=isAutoCorrect(q,answer);
+                    const yourText=type==='short' ? answer : type==='multi' ? answer.map(i=>q.options[i]).join(', ') : q.options[answer] ?? '(no answer)';
+                    const correctText=type==='multi' ? (q.correctIndices||[q.correctIndex]).map(i=>q.options[i]).join(', ') : q.options[q.correctIndex] ?? '(none)';
+                    const item=document.createElement('div'); item.className='breakdown-item '+(correct===null?'pending':correct?'correct':'wrong');
+                    item.innerHTML=`<div class="breakdown-q">${idx+1}. ${escapeHtml(q.text||'')}</div>
+                    <div class="breakdown-line your-line ${correct===null?'':correct?'correct':'wrong'}"><span class="line-label">Your answer:</span><span class="line-value">${escapeHtml(yourText)} ${correct===null?'· Awaiting manual review':correct?'✓':'✗'}</span></div>
+                    ${type!=='short' && !correct?`<div class="breakdown-line correct-line"><span class="line-label">Correct answer:</span><span class="line-value">${escapeHtml(correctText)}</span></div>`:''}`;
                     resultBreakdownEl.appendChild(item);
                 });
-
                 showView(viewResult);
             } catch (err) {
-                console.error("[Quiz] submit error:", err);
-                takeSubmitStatus.textContent = 'Could not submit results: ' + (err.message || err.code);
-                takeSubmitStatus.className = 'field-status error';
-            } finally {
-                submitQuizBtn.disabled = false;
-            }
+                console.error("[Quiz] submit error:",err);
+                takeSubmitStatus.textContent='Could not submit results: '+(err.message||err.code);
+                takeSubmitStatus.className='field-status error';
+            } finally { submitQuizBtn.disabled=false; }
         });
 
         takeBackBtn.addEventListener('click', () => {
@@ -1048,19 +1071,42 @@
                 });
 
                 entries.forEach(([id, r]) => {
-                    const pct = r.total ? Math.round((r.score / r.total) * 100) : 0;
+                    const questions = Array.isArray(quiz.questions) ? quiz.questions : [];
+                    const answers = Array.isArray(r.answers) ? r.answers : [];
+                    const manualGrades = { ...(r.manualGrades || {}) };
+                    const objectiveCount = questions.filter(q => (q.type || 'single') !== 'short').length;
+
+                    const getScore = () => {
+                        let points = 0;
+                        questions.forEach((q, idx) => {
+                            const type = q.type || 'single';
+                            if (type === 'short') {
+                                if (manualGrades[idx] === true) points++;
+                            } else if (type === 'multi') {
+                                const chosen = Array.isArray(answers[idx]) ? answers[idx].slice().sort((a,b)=>a-b) : [];
+                                const correct = (q.correctIndices || [q.correctIndex]).slice().sort((a,b)=>a-b);
+                                if (JSON.stringify(chosen) === JSON.stringify(correct)) points++;
+                            } else if (answers[idx] === Number(q.correctIndex || 0)) points++;
+                        });
+                        return points;
+                    };
+                    const pendingCount = () => questions.filter((q, idx) => (q.type || 'single') === 'short' && typeof manualGrades[idx] !== 'boolean').length;
+
                     const detailsWrap = document.createElement('details');
                     detailsWrap.className = 'result-dropdown';
 
                     const summary = document.createElement('summary');
                     summary.className = 'result-summary';
+                    const score = getScore();
+                    const pending = pendingCount();
+                    const pct = r.total ? Math.round((score / r.total) * 100) : 0;
                     summary.innerHTML = `
                         <div class="result-summary-left">
                             <div class="result-user-tag">${formatUserTag(r.takerDisplay, r.taker)}</div>
                             <div class="result-time">${formatEST(r.submittedAt)}</div>
                         </div>
                         <div class="result-summary-right">
-                            <span class="result-score-badge">${r.score}/${r.total} (${pct}%)</span>
+                            <span class="result-score-badge">${pending ? `${score}/${r.total} · ${pending} pending` : `${score}/${r.total} (${pct}%)`}</span>
                             <span class="dropdown-chevron">▾</span>
                         </div>
                     `;
@@ -1069,35 +1115,98 @@
                     const body = document.createElement('div');
                     body.className = 'result-dropdown-body';
 
-                    const questions = Array.isArray(quiz.questions) ? quiz.questions : [];
-                    const answers = Array.isArray(r.answers) ? r.answers : [];
+                    const scoreLine = document.createElement('div');
+                    scoreLine.className = 'result-manual-status';
+                    const updateStatus = () => {
+                        const currentScore = getScore();
+                        const remaining = pendingCount();
+                        scoreLine.textContent = remaining
+                            ? `Score so far: ${currentScore}/${r.total} · ${remaining} short response(s) still need grading`
+                            : `Final score: ${currentScore}/${r.total} (${r.total ? Math.round(currentScore/r.total*100) : 0}%)`;
+                        summary.querySelector('.result-score-badge').textContent = remaining
+                            ? `${currentScore}/${r.total} · ${remaining} pending`
+                            : `${currentScore}/${r.total} (${r.total ? Math.round(currentScore/r.total*100) : 0}%)`;
+                    };
+                    body.appendChild(scoreLine);
 
                     questions.forEach((q, idx) => {
-                        const chosenIdx = answers[idx];
-                        const chosenText = (chosenIdx !== undefined && q.options[chosenIdx] !== undefined)
-                            ? q.options[chosenIdx] : '(no answer)';
-                        const correctText = (q.options[q.correctIndex] !== undefined)
-                            ? q.options[q.correctIndex] : '(none)';
-                        const isCorrect = chosenIdx === q.correctIndex;
+                        const answer = answers[idx];
+                        const type = q.type || 'single';
+                        const isShort = type === 'short';
+                        const isCorrect = isShort
+                            ? manualGrades[idx] === true
+                            : type === 'multi'
+                                ? JSON.stringify((Array.isArray(answer) ? answer : []).slice().sort((a,b)=>a-b)) === JSON.stringify((q.correctIndices || [q.correctIndex]).slice().sort((a,b)=>a-b))
+                                : answer === Number(q.correctIndex || 0);
+                        const chosenText = isShort ? (answer || '(no response)')
+                            : type === 'multi' ? (Array.isArray(answer) ? answer.map(i => q.options[i]).join(', ') : '(no answer)')
+                            : (answer !== undefined && q.options[answer] !== undefined ? q.options[answer] : '(no answer)');
 
                         const row = document.createElement('div');
-                        row.className = 'result-q-row ' + (isCorrect ? 'correct' : 'wrong');
-                        row.innerHTML = `
-                            <div class="result-q-text">${idx + 1}. ${escapeHtml(q.text || '')}</div>
-                            <div class="result-ans-line your ${isCorrect ? 'correct' : 'wrong'}">
-                                <span class="ans-label">Selected:</span>
-                                <span class="ans-val">${escapeHtml(chosenText)} ${isCorrect ? '✓' : '✗'}</span>
-                            </div>
-                            <div class="result-ans-line correct-line">
-                                <span class="ans-label">Correct:</span>
-                                <span class="ans-val">${escapeHtml(correctText)}</span>
-                            </div>
-                        `;
+                        row.className = 'result-q-row ' + (isShort && typeof manualGrades[idx] !== 'boolean' ? 'pending' : isCorrect ? 'correct' : 'wrong');
+                        const answerLine = document.createElement('div');
+                        answerLine.className = 'result-ans-line your';
+                        answerLine.innerHTML = `<span class="ans-label">${isShort ? 'Written response:' : 'Selected:'}</span><span class="ans-val">${escapeHtml(chosenText)}</span>`;
+                        row.appendChild(Object.assign(document.createElement('div'), { className:'result-q-text', textContent:`${idx + 1}. ${q.text || ''}` }));
+                        row.appendChild(answerLine);
+
+                        if (isShort) {
+                            const controls = document.createElement('div');
+                            controls.className = 'manual-grade-controls';
+                            const status = document.createElement('span');
+                            status.className = 'manual-grade-label';
+                            const setStatus = () => {
+                                status.textContent = typeof manualGrades[idx] !== 'boolean' ? 'Not graded yet' : manualGrades[idx] ? 'Marked correct' : 'Marked incorrect';
+                            };
+                            const correctBtn = document.createElement('button');
+                            correctBtn.type = 'button'; correctBtn.className = 'btn btn-secondary small';
+                            correctBtn.textContent = 'Mark correct';
+                            const incorrectBtn = document.createElement('button');
+                            incorrectBtn.type = 'button'; incorrectBtn.className = 'btn btn-secondary small danger';
+                            incorrectBtn.textContent = 'Mark incorrect';
+                            const saveGrade = async value => {
+                                manualGrades[idx] = value;
+                                setStatus(); updateStatus();
+                                correctBtn.disabled = true; incorrectBtn.disabled = true;
+                                try {
+                                    await updateDoc(doc(db, "quizzes", quiz.id), {
+                                        [`results.${id}.manualGrades`]: manualGrades,
+                                        [`results.${id}.score`]: getScore(),
+                                        [`results.${id}.pendingManual`]: pendingCount()
+                                    });
+                                    row.classList.toggle('correct', value);
+                                    row.classList.toggle('wrong', !value);
+                                    row.classList.remove('pending');
+                                } catch (err) {
+                                    console.error('[Quiz] manual grade save failed:', err);
+                                    status.textContent = 'Could not save grade. Try again.';
+                                    manualGrades[idx] = undefined;
+                                } finally {
+                                    correctBtn.disabled = false; incorrectBtn.disabled = false;
+                                }
+                            };
+                            correctBtn.addEventListener('click', () => saveGrade(true));
+                            incorrectBtn.addEventListener('click', () => saveGrade(false));
+                            setStatus();
+                            controls.appendChild(status);
+                            controls.appendChild(correctBtn);
+                            controls.appendChild(incorrectBtn);
+                            row.appendChild(controls);
+                        } else {
+                            const correctText = type === 'multi'
+                                ? (q.correctIndices || [q.correctIndex]).map(i => q.options[i]).join(', ')
+                                : q.options[q.correctIndex] ?? '(none)';
+                            const correctLine = document.createElement('div');
+                            correctLine.className = 'result-ans-line correct-line';
+                            correctLine.innerHTML = `<span class="ans-label">Correct:</span><span class="ans-val">${escapeHtml(correctText)} ${isCorrect ? '✓' : '✗'}</span>`;
+                            row.appendChild(correctLine);
+                        }
                         body.appendChild(row);
                     });
 
                     detailsWrap.appendChild(body);
                     quizResultsBody.appendChild(detailsWrap);
+                    updateStatus();
                 });
             }
 
@@ -1153,6 +1262,7 @@
         });
 
         tabCreateQuiz.addEventListener('click', () => {
+            if (!editingQuizId) saveQuizBtn.textContent = 'Save Quiz';
             tabCreateQuiz.classList.add('active');
             tabMyQuizzes.classList.remove('active');
             tabTakeQuiz.classList.remove('active');
@@ -2107,6 +2217,29 @@
                 animation: none !important; transition: none !important;
             }
         }
+    
+        .q-type-label { display:flex; flex-direction:column; gap:7px; margin:12px 0; color:var(--muted); font-size:12px; font-weight:700; }
+        .q-type-select {
+            appearance:none; -webkit-appearance:none; width:100%; min-height:48px;
+            border:1px solid rgba(255,255,255,.13); border-radius:13px;
+            padding:11px 46px 11px 14px; color:var(--text); font:600 13px/1.35 inherit;
+            background-color:rgba(255,255,255,.055);
+            background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23b7b4c7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+            background-repeat:no-repeat; background-position:right 14px center;
+            cursor:pointer; outline:none; box-shadow:0 5px 18px rgba(0,0,0,.12);
+            transition:border-color .18s ease, background-color .18s ease, box-shadow .18s ease;
+        }
+        .q-type-select:hover { border-color:rgba(255,255,255,.27); background-color:rgba(255,255,255,.085); }
+        .q-type-select:focus { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+        .q-type-select option { color:#171522; background:#f5f3fa; }
+        .q-manual-note { padding:12px 14px; border:1px solid rgba(255,255,255,.1); border-radius:11px; background:rgba(255,255,255,.045); }
+        .result-manual-status { margin:0 0 12px; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,.055); color:var(--muted); font-size:12px; font-weight:700; }
+        .manual-grade-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:12px; }
+        .manual-grade-label { color:var(--muted); font-size:12px; font-weight:700; margin-right:auto; }
+        .result-q-row.pending { border-color:rgba(235,174,74,.35); }
+        .q-builder-note { color:var(--muted); font-size:12px; line-height:1.5; margin:8px 0 12px; }
+        .q-short-answer { margin-top:10px; }
+        .q-take-option input[type="checkbox"] { accent-color:var(--accent); width:17px; height:17px; flex:0 0 auto; }
     </style>
 </head>
 <body>
