@@ -86,6 +86,9 @@
         const replyBar = document.getElementById('reply-bar');
         const replyBarText = document.getElementById('reply-bar-text');
         const replyBarCancel = document.getElementById('reply-bar-cancel');
+        const typingIndicator = document.getElementById('typing-indicator');
+        const typingLabel = document.getElementById('typing-label');
+        const messageAlertBtn = document.getElementById('message-alert-btn');
 
         // Long-press hint
         const holdHint = document.getElementById('hold-hint');
@@ -140,6 +143,11 @@
         let lastMessages = [];
         let replyTarget = null;
         let messagesUnsub = null;
+        let chatPresenceUnsub = null;
+        let typingStopTimer = null;
+        let typingHeartbeatTimer = null;
+        let lastTypingWrite = 0;
+        let seenMessageIds = new Set();
         let friendsUnsub = null;
         let allUsersUnsub = null;
         let incomingUnsub = null;
@@ -883,6 +891,10 @@
             hideHoldHint();
 
             if (messagesUnsub) { messagesUnsub(); messagesUnsub = null; }
+            if (chatPresenceUnsub) { chatPresenceUnsub(); chatPresenceUnsub = null; }
+            stopTypingPresence(true);
+            typingIndicator.classList.add('hidden');
+            seenMessageIds.clear();
             setChatViewOpen(false);
             messagesEl.innerHTML = "";
             renderDMList();
@@ -906,17 +918,46 @@
             renderDMList();
 
             if (messagesUnsub) messagesUnsub();
+            if (chatPresenceUnsub) chatPresenceUnsub();
+            stopTypingPresence(true);
+            typingIndicator.classList.add('hidden');
             messagesEl.innerHTML = "";
             lastMessages = [];
+            seenMessageIds = new Set();
+
+            const chatRef = doc(db, "chats", activeChatId);
+            chatPresenceUnsub = onSnapshot(chatRef, (chatSnap) => {
+                const typing = chatSnap.exists() ? (chatSnap.data().typing || {}) : {};
+                const otherKey = keyOf(activeContact);
+                const otherTyping = typing[otherKey];
+                const fresh = otherTyping && otherTyping.isTyping &&
+                    otherTyping.updatedAt &&
+                    (Date.now() - (otherTyping.updatedAt.toMillis ? otherTyping.updatedAt.toMillis() : new Date(otherTyping.updatedAt).getTime())) < 12000;
+                typingLabel.textContent = `${resolveDisplayFor(rec)} is typing`;
+                typingIndicator.classList.toggle('hidden', !fresh);
+                if (fresh) messagesEl.scrollTop = messagesEl.scrollHeight;
+            }, (err) => console.warn("[Chat] presence listener error:", err));
 
             const msgsRef = collection(db, "chats", activeChatId, "messages");
             const q = query(msgsRef, orderBy("createdAt", "asc"));
 
             messagesUnsub = onSnapshot(q, (snap) => {
                 clearError();
+                const incomingAlerts = [];
+                snap.docChanges().forEach(change => {
+                    if (change.type === 'added') {
+                        const data = change.doc.data() || {};
+                        if (seenMessageIds.has(change.doc.id) &&
+                            keyOf(data.from) !== keyOf(currentUsername)) {
+                            incomingAlerts.push({ id: change.doc.id, ...data });
+                        }
+                        seenMessageIds.add(change.doc.id);
+                    }
+                });
                 lastMessages = snap.docs.map(d => ({ id: d.id, ...d.data() }));
                 renderMessages();
                 messagesEl.scrollTop = messagesEl.scrollHeight;
+                incomingAlerts.forEach(showMessageNotification);
                 markIncomingAsRead();
             }, (err) => {
                 console.error("[Chat] messages error:", err);
@@ -1314,12 +1355,133 @@
             }
         }
 
+        async function writeTypingPresence(isTyping) {
+            if (!activeChatId || !currentUsername) return;
+            try {
+                const chatRef = doc(db, "chats", activeChatId);
+                await setDoc(chatRef, {
+                    typing: {
+                        [keyOf(currentUsername)]: {
+                            isTyping,
+                            updatedAt: serverTimestamp()
+                        }
+                    }
+                }, { merge: true });
+            } catch (err) {
+                console.warn("[Chat] Could not update typing status:", err);
+            }
+        }
+
+        function stopTypingPresence(writeStopped = false) {
+            if (typingStopTimer) clearTimeout(typingStopTimer);
+            if (typingHeartbeatTimer) clearInterval(typingHeartbeatTimer);
+            typingStopTimer = null;
+            typingHeartbeatTimer = null;
+            if (writeStopped) writeTypingPresence(false);
+        }
+
+        function updateTypingPresence() {
+            if (!activeChatId || !currentUsername) return;
+            const hasText = messageInput.value.trim().length > 0;
+            if (!hasText) {
+                stopTypingPresence(true);
+                return;
+            }
+
+            const now = Date.now();
+            if (now - lastTypingWrite > 2500) {
+                lastTypingWrite = now;
+                writeTypingPresence(true);
+            }
+            if (typingStopTimer) clearTimeout(typingStopTimer);
+            if (typingHeartbeatTimer) clearInterval(typingHeartbeatTimer);
+            typingHeartbeatTimer = setInterval(() => writeTypingPresence(true), 4500);
+            typingStopTimer = setTimeout(() => stopTypingPresence(true), 7000);
+        }
+
+        function updateMessageAlertButton() {
+            const enabled = localStorage.getItem('apolloMessageAlerts') === 'enabled' &&
+                ('Notification' in window) && Notification.permission === 'granted';
+            messageAlertBtn.classList.toggle('enabled', enabled);
+            messageAlertBtn.setAttribute('aria-pressed', String(enabled));
+            messageAlertBtn.querySelector('.message-alert-label').textContent =
+                enabled ? 'Message alerts on' : 'Enable message alerts';
+            messageAlertBtn.title = enabled ? 'Browser message notifications are enabled' : 'Enable browser notifications for new messages';
+        }
+
+        async function enableMessageAlerts() {
+            if (!('Notification' in window)) {
+                showError("This browser does not support desktop notifications.");
+                return;
+            }
+            if (!window.isSecureContext) {
+                showError("Browser notifications require HTTPS (or localhost).");
+                return;
+            }
+            try {
+                const permission = Notification.permission === 'default'
+                    ? await Notification.requestPermission()
+                    : Notification.permission;
+                if (permission === 'granted') {
+                    localStorage.setItem('apolloMessageAlerts', 'enabled');
+                    updateMessageAlertButton();
+                    if (Notification.permission === 'granted') {
+                        new Notification('Apollo Missions', {
+                            body: 'Message notifications are enabled.',
+                            tag: 'apollo-alerts-enabled'
+                        });
+                    }
+                } else {
+                    localStorage.setItem('apolloMessageAlerts', 'disabled');
+                    updateMessageAlertButton();
+                    showError("Notifications are blocked. You can allow them in your browser's site settings.");
+                }
+            } catch (err) {
+                console.warn("[Chat] Notification permission error:", err);
+                showError("Could not enable browser notifications.");
+            }
+        }
+
+        function showMessageNotification(msg) {
+            if (!msg || keyOf(msg.from) === keyOf(currentUsername)) return;
+            if (localStorage.getItem('apolloMessageAlerts') !== 'enabled') return;
+            if (!('Notification' in window) || Notification.permission !== 'granted') return;
+
+            const isChatVisible = activeChatId === getChatId(currentUsername, msg.from) &&
+                !document.hidden && document.hasFocus();
+            if (isChatVisible) return;
+
+            const sender = allUsersMap.get(keyOf(msg.from));
+            const senderName = resolveDisplayFor(sender, msg.fromDisplay || msg.from);
+            try {
+                const notice = new Notification(`New message from ${senderName}`, {
+                    body: String(msg.text || 'Sent you a message').slice(0, 180),
+                    icon: getPfp(sender),
+                    tag: `apollo-message-${activeChatId || msg.from}`,
+                    renotify: true
+                });
+                notice.onclick = () => {
+                    window.focus();
+                    selectContact(msg.from);
+                    notice.close();
+                };
+            } catch (err) {
+                console.warn("[Chat] Could not show message notification:", err);
+            }
+        }
+
+        messageAlertBtn.addEventListener('click', enableMessageAlerts);
+        updateMessageAlertButton();
+
         function autoResizeInput() {
             messageInput.style.height = 'auto';
             const maxH = 140;
             messageInput.style.height = Math.min(messageInput.scrollHeight, maxH) + 'px';
         }
-        messageInput.addEventListener('input', autoResizeInput);
+        messageInput.addEventListener('input', () => {
+            autoResizeInput();
+            updateTypingPresence();
+        });
 
         async function sendCurrentMessage() {
             clearError();
@@ -1328,6 +1490,7 @@
 
             messageInput.value = '';
             autoResizeInput();
+            stopTypingPresence(true);
 
             try {
                 const msgsRef = collection(db, "chats", activeChatId, "messages");
@@ -2339,6 +2502,47 @@
         .send-btn:active { transform: translateY(0) scale(0.98); }
         .send-btn .send-icon { font-size: 0.9rem; line-height: 1; }
 
+        .typing-indicator {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            min-height: 30px;
+            padding: 3px 18px 8px 58px;
+            color: var(--text-secondary);
+            font-size: 0.72rem;
+            flex-shrink: 0;
+            background: rgba(12, 13, 19, 0.42);
+        }
+        .typing-indicator.hidden { display: none !important; }
+        .typing-dots { display: inline-flex; align-items: center; gap: 3px; }
+        .typing-dots i {
+            width: 5px; height: 5px; border-radius: 50%;
+            background: var(--accent);
+            animation: typingPulse 1s ease-in-out infinite;
+        }
+        .typing-dots i:nth-child(2) { animation-delay: .15s; }
+        .typing-dots i:nth-child(3) { animation-delay: .3s; }
+        @keyframes typingPulse {
+            0%, 60%, 100% { opacity: .35; transform: translateY(0); }
+            30% { opacity: 1; transform: translateY(-3px); }
+        }
+
+        .message-alert-btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+            min-height: 40px; padding: 0 12px;
+            border-radius: 10px; border: 1px solid var(--border-subtle);
+            background: rgba(255,255,255,.05); color: var(--text-secondary);
+            font: 600 .72rem Inter, sans-serif; cursor: pointer;
+            transition: background .2s, border-color .2s, color .2s;
+            touch-action: manipulation;
+        }
+        .message-alert-btn:hover { background: rgba(255,255,255,.09); border-color: var(--border-hover); color: var(--text-primary); }
+        .message-alert-btn.enabled {
+            color: #9ce9bd; border-color: rgba(74,222,128,.32);
+            background: rgba(74,222,128,.09);
+        }
+        .message-alert-icon { font-size: .9rem; }
+
         .action-sheet-backdrop {
             position: fixed; inset: 0;
             background: rgba(0, 0, 0, 0.55);
@@ -2570,6 +2774,8 @@
             .chat-panel { border-radius: 14px; }
             .topbar-title { font-size: 0.9rem; }
             .hamburger-btn, .notif-btn { width: 38px; height: 38px; }
+            .message-alert-btn { width: 38px; min-height: 38px; padding: 0; }
+            .message-alert-label { display: none; }
             .notif-panel { right: -8px; }
             .send-btn .send-label { display: none; }
             .send-btn { padding: 0 15px; }
@@ -2582,7 +2788,8 @@
         @media (prefers-reduced-motion: reduce) {
             .stars, .stars-2, .orb, .ring, .particle, .status-dot,
             .card, .pill .dot, .sidebar, .modal-panel, .modal-backdrop,
-            .notif-panel, .message-bubble, .msg-row, .action-sheet, .hold-hint {
+            .notif-panel, .message-bubble, .msg-row, .action-sheet, .hold-hint,
+            .typing-dots i {
                 animation: none !important; transition: none !important;
             }
         }
@@ -2638,6 +2845,10 @@
                     </div>
                     <div class="topbar-right">
                         <span class="pill"><span class="dot"></span> Online</span>
+                        <button type="button" id="message-alert-btn" class="message-alert-btn" aria-pressed="false" title="Enable browser notifications">
+                            <span class="message-alert-icon">◉</span>
+                            <span class="message-alert-label">Enable message alerts</span>
+                        </button>
                         <button id="notif-btn" class="notif-btn" aria-label="Notifications">
                             🔔
                             <span id="notif-badge" class="notif-badge hidden">0</span>
@@ -2687,6 +2898,10 @@
                             </div>
 
                             <div class="messages" id="messages"></div>
+                            <div id="typing-indicator" class="typing-indicator hidden" aria-live="polite">
+                                <span class="typing-dots"><i></i><i></i><i></i></span>
+                                <span id="typing-label">Typing…</span>
+                            </div>
 
                             <div id="reply-bar" class="reply-bar hidden">
                                 <div id="reply-bar-text" class="reply-bar-text"></div>
