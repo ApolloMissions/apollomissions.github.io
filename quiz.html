@@ -476,16 +476,20 @@
                     const chosen = isShort ? (answer || '(no response)') : type === 'multi'
                         ? (decodeMultiAnswer(answer).map(i => q.options?.[i]).filter(v => v !== undefined).join(', ') || '(no answer)')
                         : (q.options?.[answer] ?? '(no answer)');
+                    const isCorrect = !isShort && (type === 'multi'
+                        ? JSON.stringify(decodeMultiAnswer(answer).slice().sort((a,b)=>a-b)) === JSON.stringify((q.correctIndices || [q.correctIndex]).map(Number).slice().sort((a,b)=>a-b))
+                        : Number(answer) === Number(q.correctIndex || 0));
                     const row = document.createElement('div');
-                    row.className = 'result-q-row';
+                    row.className = 'result-q-row' + (isShort ? '' : isCorrect ? ' correct' : ' wrong');
                     const qText = document.createElement('div'); qText.className = 'result-q-text'; qText.textContent = `${idx + 1}. ${q.text || ''}`;
                     const answerLine = document.createElement('div'); answerLine.className = 'result-ans-line your';
-                    answerLine.innerHTML = `<span class="ans-label">Your answer:</span><span class="ans-val">${escapeHtml(String(chosen))}</span>`;
+                    answerLine.innerHTML = `<span class="ans-label">Your answer:</span><span class="ans-val">${escapeHtml(String(chosen))} ${isShort ? '' : isCorrect ? '✓ Correct' : '✗ Incorrect'}</span>`;
+                    if (!isShort) answerLine.classList.add(isCorrect ? 'answer-correct' : 'answer-wrong');
                     row.append(qText, answerLine);
                     if (!isShort) {
                         const correctIndices = type === 'multi' ? (q.correctIndices || [q.correctIndex]).map(Number) : [Number(q.correctIndex || 0)];
                         const correctText = correctIndices.map(i => q.options?.[i]).filter(v => v !== undefined).join(', ');
-                        const correctLine = document.createElement('div'); correctLine.className = 'result-ans-line';
+                        const correctLine = document.createElement('div'); correctLine.className = 'result-ans-line correct-line';
                         correctLine.innerHTML = `<span class="ans-label">Correct answer:</span><span class="ans-val">${escapeHtml(correctText)}</span>`;
                         row.appendChild(correctLine);
                     }
@@ -972,9 +976,7 @@
         });
 
         resultBackBtn.addEventListener('click', () => {
-            activeQuiz = null;
-            activeQuizId = null;
-            showView(viewHome);
+            window.location.href = '/quiz.html';
         });
 
         // ------------------------------------------------------------
@@ -2300,6 +2302,8 @@
         }
         .result-q-row.correct { border-color: rgba(74, 222, 128, 0.2); }
         .result-q-row.wrong { border-color: rgba(255, 92, 108, 0.2); }
+        .result-ans-line.answer-correct .ans-val { color: #7ddfb0; }
+        .result-ans-line.answer-wrong .ans-val { color: #ff7b89; }
         .result-q-text {
             font-weight: 600;
             color: var(--text-primary);
