@@ -483,7 +483,7 @@
                     row.className = 'result-q-row' + (isShort ? '' : isCorrect ? ' correct' : ' wrong');
                     const qText = document.createElement('div'); qText.className = 'result-q-text'; qText.textContent = `${idx + 1}. ${q.text || ''}`;
                     const answerLine = document.createElement('div'); answerLine.className = 'result-ans-line your';
-                    answerLine.innerHTML = `<span class="ans-label">Your answer:</span><span class="ans-val">${escapeHtml(String(chosen))} ${isShort ? '' : isCorrect ? '✓ Correct' : '✗ Incorrect'}</span>`;
+                    answerLine.innerHTML = `<span class="ans-label">Your answer:</span><span class="ans-val">${escapeHtml(String(chosen))} ${isShort ? '' : isCorrect ? '' : ''}</span>`;
                     if (!isShort) answerLine.classList.add(isCorrect ? 'answer-correct' : 'answer-wrong');
                     row.append(qText, answerLine);
                     if (!isShort) {
