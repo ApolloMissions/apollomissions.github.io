@@ -521,7 +521,7 @@
                 if (q.type === 'short') {
                     const note = document.createElement('div');
                     note.className = 'q-builder-note q-manual-note';
-                    note.textContent = 'Users will enter their answer here.';
+                    note.textContent = 'Students can type any response. You will review and grade each response manually in the Results panel.';
                     block.appendChild(note);
                 } else {
                     const optionsWrap = document.createElement('div');
@@ -800,7 +800,7 @@
                 } else if (type === 'multi') {
                     const selected = [...takeQuestionsContainer.querySelectorAll(`input[name="take_q_${i}"]:checked`)].map(el => Number(el.value)).sort((a,b)=>a-b);
                     if (!selected.length) { takeSubmitStatus.textContent = `Please answer question ${i + 1}.`; takeSubmitStatus.className = 'field-status error'; return; }
-                    answers.push(selected);
+                    answers.push(JSON.stringify(selected));
                 } else {
                     const selected = takeQuestionsContainer.querySelector(`input[name="take_q_${i}"]:checked`);
                     if (!selected) { takeSubmitStatus.textContent = `Please answer question ${i + 1}.`; takeSubmitStatus.className = 'field-status error'; return; }
@@ -808,10 +808,17 @@
                 }
             }
 
+            // Firestore does not support arrays nested inside another array.
+            // Multi-select answers are stored as JSON strings inside the answers array.
+            const decodeMultiAnswer = value => {
+                if (Array.isArray(value)) return value; // legacy result compatibility
+                try { const parsed = JSON.parse(value || '[]'); return Array.isArray(parsed) ? parsed.map(Number) : []; }
+                catch { return []; }
+            };
             const isAutoCorrect = (q, answer) => {
                 const type = q.type || 'single';
                 if (type === 'short') return null;
-                if (type === 'multi') return JSON.stringify(answer) === JSON.stringify((q.correctIndices || [q.correctIndex]).map(Number).sort((a,b)=>a-b));
+                if (type === 'multi') return JSON.stringify(decodeMultiAnswer(answer).sort((a,b)=>a-b)) === JSON.stringify((q.correctIndices || [q.correctIndex]).map(Number).sort((a,b)=>a-b));
                 return answer === Number(q.correctIndex || 0);
             };
             const manualGrades = {};
@@ -838,7 +845,7 @@
                 resultBreakdownEl.innerHTML = "";
                 activeQuiz.questions.forEach((q,idx) => {
                     const type=q.type||'single', answer=answers[idx], correct=isAutoCorrect(q,answer);
-                    const yourText=type==='short' ? answer : type==='multi' ? answer.map(i=>q.options[i]).join(', ') : q.options[answer] ?? '(no answer)';
+                    const yourText=type==='short' ? answer : type==='multi' ? decodeMultiAnswer(answer).map(i=>q.options[i]).join(', ') : q.options[answer] ?? '(no answer)';
                     const correctText=type==='multi' ? (q.correctIndices||[q.correctIndex]).map(i=>q.options[i]).join(', ') : q.options[q.correctIndex] ?? '(none)';
                     const item=document.createElement('div'); item.className='breakdown-item '+(correct===null?'pending':correct?'correct':'wrong');
                     item.innerHTML=`<div class="breakdown-q">${idx+1}. ${escapeHtml(q.text||'')}</div>
@@ -1083,7 +1090,7 @@
                             if (type === 'short') {
                                 if (manualGrades[idx] === true) points++;
                             } else if (type === 'multi') {
-                                const chosen = Array.isArray(answers[idx]) ? answers[idx].slice().sort((a,b)=>a-b) : [];
+                                const chosen = decodeMultiAnswer(answers[idx]).slice().sort((a,b)=>a-b);
                                 const correct = (q.correctIndices || [q.correctIndex]).slice().sort((a,b)=>a-b);
                                 if (JSON.stringify(chosen) === JSON.stringify(correct)) points++;
                             } else if (answers[idx] === Number(q.correctIndex || 0)) points++;
@@ -1136,10 +1143,10 @@
                         const isCorrect = isShort
                             ? manualGrades[idx] === true
                             : type === 'multi'
-                                ? JSON.stringify((Array.isArray(answer) ? answer : []).slice().sort((a,b)=>a-b)) === JSON.stringify((q.correctIndices || [q.correctIndex]).slice().sort((a,b)=>a-b))
+                                ? JSON.stringify(decodeMultiAnswer(answer).slice().sort((a,b)=>a-b)) === JSON.stringify((q.correctIndices || [q.correctIndex]).slice().sort((a,b)=>a-b))
                                 : answer === Number(q.correctIndex || 0);
                         const chosenText = isShort ? (answer || '(no response)')
-                            : type === 'multi' ? (Array.isArray(answer) ? answer.map(i => q.options[i]).join(', ') : '(no answer)')
+                            : type === 'multi' ? (decodeMultiAnswer(answer).length ? decodeMultiAnswer(answer).map(i => q.options[i]).join(', ') : '(no answer)')
                             : (answer !== undefined && q.options[answer] !== undefined ? q.options[answer] : '(no answer)');
 
                         const row = document.createElement('div');
